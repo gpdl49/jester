@@ -98,6 +98,22 @@ describe("MemeDetail", () => {
 		).toBeInTheDocument();
 	});
 
+	it("opens and closes the local image editor without changing the post caption", async () => {
+		const fetch = mockApi({
+			[`GET /api/memes/${ID}`]: { ...meme, captionDraft: "Instagram copy" },
+		});
+		renderWithQuery(<MemeDetail id={ID} />);
+
+		fireEvent.click(await screen.findByRole("button", { name: "Edit image" }));
+		expect(screen.getByRole("region", { name: "Image editor" })).toBeVisible();
+		expect(screen.getByDisplayValue("Instagram copy")).toBeVisible();
+		fireEvent.click(screen.getByRole("button", { name: "Close editor" }));
+
+		expect(screen.queryByRole("region", { name: "Image editor" })).toBeNull();
+		expect(screen.getByDisplayValue("Instagram copy")).toBeVisible();
+		expect(requests(fetch).every(({ method }) => method === "GET")).toBe(true);
+	});
+
 	it("leaving a field without editing it sends no PATCH", async () => {
 		const fetch = mockApi({ [`GET /api/memes/${ID}`]: meme });
 		renderWithQuery(<MemeDetail id={ID} />);
