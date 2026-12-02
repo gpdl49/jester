@@ -1,11 +1,17 @@
 # Jester for iPhone and iPad
 
-Open [Jester.xcodeproj](Jester.xcodeproj) in Xcode, select the shared **Jester** scheme and an iPhone or iPad simulator. The app targets iOS and iPadOS 17 or later. SwiftUI previews in `Jester/Fixtures.swift` use an in-memory transport. Add the `-fixture-workspace` launch argument to a Debug run to try scheduling flows in the simulator. Fixture writes last for that run. **Product → Test** runs the fixture-backed tests without a gateway, account, or database.
+Open [Jester.xcodeproj](Jester.xcodeproj) in Xcode, select the shared **Jester** scheme and an iPhone or iPad simulator. The app targets iOS and iPadOS 17.0 or later to support older iPhones and iPads. It explicitly disables Mac Catalyst and Designed for iPhone/iPad on Mac. SwiftUI previews in `Jester/Fixtures.swift` use an in-memory transport. Add the `-fixture-workspace` launch argument to a Debug run to try scheduling flows in the simulator. Fixture writes last for that run. **Product → Test** runs the fixture-backed tests without a gateway, account, or database.
 
 ```sh
 xcodebuild -project ios/Jester.xcodeproj -scheme Jester \
   -destination 'platform=iOS Simulator,name=<installed simulator>' test
 ```
+
+## Build and CI
+
+The native workflow uses Xcode 27.2 with the iOS 27.2 SDK. It tests on iPhone 17 and iPad Pro 13-inch (M5) simulators running iOS 27.2, then builds an unsigned Release archive for iOS devices. The SDK pin chooses the compiler and SDK. The 17.0 deployment target sets device eligibility. Runtime coverage on iOS/iPadOS 17 remains a release verification step.
+
+Native version settings live in [Version.xcconfig](Version.xcconfig). See [TestFlight setup](../docs/ios/setup.md) for distribution prerequisites.
 
 ## Scheduling
 
