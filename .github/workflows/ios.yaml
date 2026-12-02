@@ -1,0 +1,69 @@
+name: iOS
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "ios/**"
+      - "docs/ios/**"
+      - ".github/workflows/ios.yaml"
+  pull_request:
+    paths:
+      - "ios/**"
+      - "docs/ios/**"
+      - ".github/workflows/ios.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  native:
+    name: Native checks
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Show Xcode and SDK versions
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
+
+      - name: Test iPhone and iPad simulators
+        run: |
+          xcodebuild test -project ios/Jester.xcodeproj -scheme Jester \
+            -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' \
+            -destination 'platform=iOS Simulator,name=iPad Pro 13-inch (M5),OS=27.2' \
+            -derivedDataPath "$RUNNER_TEMP/JesterSimulator" \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -quiet
+
+      - name: Archive unsigned Release for iOS devices
+        run: |
+          xcodebuild archive -project ios/Jester.xcodeproj -scheme Jester \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/JesterDevice" \
+            -archivePath "$RUNNER_TEMP/Jester.xcarchive" CODE_SIGNING_ALLOWED=NO -quiet
+
+          info="$RUNNER_TEMP/Jester.xcarchive/Products/Applications/Jester.app/Info.plist"
+          sdk=$(plutil -extract DTSDKName raw -expect string -o - "$info")
+          bundle=$(plutil -extract CFBundleIdentifier raw -expect string -o - "$info")
+          minimum=$(plutil -extract MinimumOSVersion raw -expect string -o - "$info")
+          family=$(plutil -extract UIDeviceFamily json -expect array -o - "$info")
+          printf 'Archive SDK %s, bundle %s, minimum OS %s, device families %s\n' \
+            "$sdk" "$bundle" "$minimum" "$family"
+          test "$sdk" = iphoneos27.2
+          test "$bundle" = xyz.vidur.jester
+          test "$minimum" = 17.0
+          test "$family" = '[1,2]'
