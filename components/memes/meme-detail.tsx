@@ -4,9 +4,11 @@ import {
 	ArrowLeft,
 	Check,
 	ExternalLink,
+	Play,
 	Plus,
 	RotateCw,
 	Sparkles,
+	Square,
 	Star,
 	Trash2,
 	X,
@@ -56,6 +58,7 @@ export function MemeDetail({ id }: { id: string }) {
 	const [newTagName, setNewTagName] = useState("");
 	const [isAddingToPost, setIsAddingToPost] = useState(false);
 	const [postError, setPostError] = useState<string | null>(null);
+	const [playingGifId, setPlayingGifId] = useState<string | null>(null);
 	const [imageTool, setImageTool] = useState<{
 		id: string;
 		mode: "edit" | "split";
@@ -121,6 +124,8 @@ export function MemeDetail({ id }: { id: string }) {
 	}
 
 	const activeImageTool = imageTool?.id === meme.id ? imageTool.mode : null;
+	const isGif = meme.contentType === "image/gif";
+	const isGifPlaying = isGif && playingGifId === meme.id;
 	const canSplit = ["image/png", "image/jpeg", "image/webp"].includes(
 		meme.contentType,
 	);
@@ -344,7 +349,10 @@ export function MemeDetail({ id }: { id: string }) {
 					{!activeImageTool && (
 						<div className="flex flex-wrap gap-2">
 							<Button
-								onClick={() => setImageTool({ id: meme.id, mode: "edit" })}
+								onClick={() => {
+									setPlayingGifId(null);
+									setImageTool({ id: meme.id, mode: "edit" });
+								}}
 							>
 								Edit image
 							</Button>
@@ -367,7 +375,7 @@ export function MemeDetail({ id }: { id: string }) {
 								className="group relative block cursor-zoom-in"
 							>
 								<Image
-									src={meme.displayUrl}
+									src={isGifPlaying ? meme.originalUrl : meme.displayUrl}
 									alt={meme.description || "Meme display"}
 									width={meme.width ?? 1200}
 									height={meme.height ?? 800}
@@ -379,6 +387,27 @@ export function MemeDetail({ id }: { id: string }) {
 									Original
 								</div>
 							</a>
+						</div>
+					)}
+
+					{!activeImageTool && isGif && (
+						<div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+							<Button
+								type="button"
+								size="sm"
+								variant="secondary"
+								onClick={() => setPlayingGifId(isGifPlaying ? null : meme.id)}
+							>
+								{isGifPlaying ? (
+									<Square className="size-4" />
+								) : (
+									<Play className="size-4" />
+								)}
+								{isGifPlaying ? "Stop GIF" : "Play GIF"}
+							</Button>
+							<p className="text-xs text-muted">
+								Instagram posts use the first frame of this GIF.
+							</p>
 						</div>
 					)}
 

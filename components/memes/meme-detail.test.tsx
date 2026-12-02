@@ -98,6 +98,33 @@ describe("MemeDetail", () => {
 		).toBeInTheDocument();
 	});
 
+	it("uses the still preview for ordinary images", async () => {
+		renderWithQuery(<MemeDetail id={ID} />);
+		const image = await screen.findByRole("img", { name: "A dog" });
+		expect(image).toHaveAttribute("src", meme.displayUrl);
+		expect(
+			screen.queryByRole("button", { name: "Play GIF" }),
+		).not.toBeInTheDocument();
+	});
+
+	it("plays the original GIF on demand and returns to the still preview", async () => {
+		mockApi({
+			[`GET /api/memes/${ID}`]: { ...meme, contentType: "image/gif" },
+		});
+		renderWithQuery(<MemeDetail id={ID} />);
+		const image = await screen.findByRole("img", { name: "A dog" });
+		expect(image).toHaveAttribute("src", meme.displayUrl);
+		expect(
+			screen.getByText("Instagram posts use the first frame of this GIF."),
+		).toBeInTheDocument();
+
+		fireEvent.click(screen.getByRole("button", { name: "Play GIF" }));
+		expect(image).toHaveAttribute("src", meme.originalUrl);
+
+		fireEvent.click(screen.getByRole("button", { name: "Stop GIF" }));
+		expect(image).toHaveAttribute("src", meme.displayUrl);
+	});
+
 	it("opens and closes the local image editor without changing the post caption", async () => {
 		const fetch = mockApi({
 			[`GET /api/memes/${ID}`]: { ...meme, captionDraft: "Instagram copy" },
