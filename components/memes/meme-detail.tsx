@@ -17,6 +17,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AttributionPanel } from "@/components/attribution/attribution-panel";
 import { MemeImageEditor } from "@/components/memes/meme-image-editor";
+import { ScreenshotSplitter } from "@/components/memes/screenshot-splitter";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { EmptyState, Loading } from "@/components/ui/feedback";
@@ -55,7 +56,10 @@ export function MemeDetail({ id }: { id: string }) {
 	const [newTagName, setNewTagName] = useState("");
 	const [isAddingToPost, setIsAddingToPost] = useState(false);
 	const [postError, setPostError] = useState<string | null>(null);
-	const [editingImageId, setEditingImageId] = useState<string | null>(null);
+	const [imageTool, setImageTool] = useState<{
+		id: string;
+		mode: "edit" | "split";
+	} | null>(null);
 
 	// Sync local state when meme loads or updates
 	useEffect(() => {
@@ -116,6 +120,10 @@ export function MemeDetail({ id }: { id: string }) {
 		);
 	}
 
+	const activeImageTool = imageTool?.id === meme.id ? imageTool.mode : null;
+	const canSplit = ["image/png", "image/jpeg", "image/webp"].includes(
+		meme.contentType,
+	);
 	const isUserEdited = (field: string) => meme.userEdited.includes(field);
 
 	const handleSaveField = (
@@ -315,26 +323,41 @@ export function MemeDetail({ id }: { id: string }) {
 			<div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
 				{/* Left Column: Large Image (Click opens original) */}
 				<div className="lg:col-span-7 flex flex-col gap-4">
-					{editingImageId === meme.id ? (
+					{activeImageTool === "edit" && (
 						<MemeImageEditor
 							key={meme.id}
 							src={meme.displayUrl}
 							alt={meme.description || "Meme"}
 							width={meme.width ?? 1200}
 							height={meme.height ?? 800}
-							onClose={() => setEditingImageId(null)}
+							onClose={() => setImageTool(null)}
 						/>
-					) : (
-						<Button
-							type="button"
-							variant="secondary"
-							className="self-start"
-							onClick={() => setEditingImageId(meme.id)}
-						>
-							Edit image
-						</Button>
 					)}
-					{editingImageId !== meme.id && (
+					{activeImageTool === "split" && (
+						<ScreenshotSplitter
+							key={meme.id}
+							src={meme.originalUrl}
+							alt={meme.description || "Screenshot"}
+							onClose={() => setImageTool(null)}
+						/>
+					)}
+					{!activeImageTool && (
+						<div className="flex flex-wrap gap-2">
+							<Button
+								onClick={() => setImageTool({ id: meme.id, mode: "edit" })}
+							>
+								Edit image
+							</Button>
+							{canSplit && (
+								<Button
+									onClick={() => setImageTool({ id: meme.id, mode: "split" })}
+								>
+									Split screenshot
+								</Button>
+							)}
+						</div>
+					)}
+					{!activeImageTool && (
 						<div className="overflow-hidden rounded-2xl border border-line bg-surface/30 shadow-md">
 							<a
 								href={meme.originalUrl}
