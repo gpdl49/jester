@@ -47,6 +47,7 @@ ENV NODE_ENV=production \
     PRISMA_HIDE_UPDATE_MESSAGE=1 \
     # Prisma loads prisma.config.ts through jiti; skip its on-disk cache.
     JITI_FS_CACHE=false
+RUN apk add --no-cache ffmpeg
 # Files stay root-owned and world-readable; the app never writes to them.
 COPY --from=builder /app/.next/standalone ./
 # Standalone tracing only keeps what server.js imports; the entrypoint also

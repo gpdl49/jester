@@ -36,6 +36,15 @@ const AI_FIELDS = [
 	"template",
 ] as const;
 
+const libraryEntries: Prisma.MemeWhereInput = {
+	OR: [
+		{ hardSetId: null },
+		{ hardSetPosition: 0, hardSet: { readyAt: { not: null } } },
+	],
+};
+
+const hardSetSummary = { select: { id: true, panelCount: true } } as const;
+
 const UUID_RE =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -77,6 +86,14 @@ export async function getMemeDetail(id: string): Promise<MemeDetailDto> {
 	const meme = await db().meme.findUnique({
 		where: { id },
 		include: {
+			hardSet: {
+				include: {
+					members: {
+						select: { id: true },
+						orderBy: { hardSetPosition: "asc" },
+					},
+				},
+			},
 			tags: { include: { tag: true } },
 			postItems: {
 				include: {
@@ -92,6 +109,7 @@ export async function getMemeDetail(id: string): Promise<MemeDetailDto> {
 			candidates: { orderBy: { rank: "asc" } },
 			attribution: true,
 			duplicates: {
+				where: libraryEntries,
 				include: {
 					tags: { include: { tag: true } },
 					postItems: { include: { post: true } },
@@ -101,7 +119,7 @@ export async function getMemeDetail(id: string): Promise<MemeDetailDto> {
 		},
 	});
 
-	if (!meme) {
+	if (!meme || (meme.hardSet && !meme.hardSet.readyAt)) {
 		throw notFound("Meme not found");
 	}
 
@@ -124,7 +142,7 @@ export async function listMemes(
 	const sort = query.sort ?? "newest";
 
 	// 1. Base status filter: default view is status ≠ rejected, archived
-	const where: Prisma.MemeWhereInput = {};
+	const where: Prisma.MemeWhereInput = { AND: [libraryEntries] };
 	if (query.status) {
 		where.status = query.status;
 	} else {
@@ -169,7 +187,7 @@ export async function listMemes(
 				OR sensitivity->>'slurs' = 'true'
 				OR sensitivity->>'personalData' = 'true'
 		`;
-		where.AND = [{ id: { notIn: flagged.map((f) => f.id) } }];
+		where.AND = [libraryEntries, { id: { notIn: flagged.map((f) => f.id) } }];
 	}
 
 	// 6. hasAttribution filter
@@ -201,10 +219,12 @@ export async function listMemes(
 			WITH q AS (
 				SELECT websearch_to_tsquery('simple', ${query.q}) || websearch_to_tsquery('english', ${query.q}) AS tsq
 			)
-			SELECT m.id, ts_rank(m."search", q.tsq) AS rank
-			FROM memes m, q
+			SELECT coalesce(cover.id, m.id) AS id, max(ts_rank(m."search", q.tsq)) AS rank
+			FROM memes m CROSS JOIN q
+      LEFT JOIN memes cover ON cover.hard_set_id = m.hard_set_id AND cover.hard_set_position = 0
 			WHERE m."search" @@ q.tsq
-			ORDER BY rank DESC, m.id DESC
+      GROUP BY coalesce(cover.id, m.id)
+			ORDER BY rank DESC, id DESC
 		`;
 		if (rawMatches.length === 0) {
 			return { items: [], nextCursor: null };
@@ -249,6 +269,7 @@ export async function listMemes(
 		const fullMemes = await db().meme.findMany({
 			where: { id: { in: ids } },
 			include: {
+				hardSet: hardSetSummary,
 				tags: { include: { tag: true } },
 				postItems: {
 					where: { post: { status: { not: "cancelled" } } },
@@ -390,6 +411,7 @@ export async function listMemes(
 		orderBy,
 		take: limit + 1,
 		include: {
+			hardSet: hardSetSummary,
 			tags: { include: { tag: true } },
 			postItems: {
 				where: { post: { status: { not: "cancelled" } } },
@@ -441,6 +463,8 @@ export async function patchMeme(
 		where: { id },
 		select: {
 			id: true,
+			hardSetId: true,
+			hardSet: { select: { readyAt: true, panelCount: true } },
 			status: true,
 			userEdited: true,
 			approvedById: true,
@@ -453,7 +477,7 @@ export async function patchMeme(
 		},
 	});
 
-	if (!meme) {
+	if (!meme || (meme.hardSet && !meme.hardSet.readyAt)) {
 		throw notFound("Meme not found");
 	}
 
@@ -478,7 +502,9 @@ export async function patchMeme(
 		if (input.status === "rejected" || input.status === "archived") {
 			const inActivePost = await tx.postItem.findFirst({
 				where: {
-					memeId: id,
+					...(meme.hardSetId
+						? { meme: { hardSetId: meme.hardSetId } }
+						: { memeId: id }),
 					post: { status: { in: ["draft", "queued", "publishing"] } },
 				},
 			});
@@ -584,6 +610,20 @@ export async function patchMeme(
 			},
 		});
 
+		if (input.status && meme.hardSetId) {
+			await tx.meme.updateMany({
+				where: {
+					hardSetId: meme.hardSetId,
+					id: { not: id },
+					status: { not: input.status },
+				},
+				data: {
+					status: input.status,
+					...(input.status === "approved" ? { approvedById, approvedAt } : {}),
+				},
+			});
+		}
+
 		if (input.status && input.status !== meme.status) {
 			const action =
 				input.status === "approved"
@@ -597,8 +637,8 @@ export async function patchMeme(
 				{
 					actorId: user.id,
 					action,
-					subjectType: "meme",
-					subjectId: id,
+					subjectType: meme.hardSetId ? "hardSet" : "meme",
+					subjectId: meme.hardSetId ?? id,
 					data: { from: meme.status, to: input.status },
 				},
 				tx,
@@ -615,7 +655,7 @@ export async function bulkMemes(
 ): Promise<{ updated: number }> {
 	// Unknown ids are ignored (they would otherwise fail foreign keys halfway
 	// through, or write audit rows for memes that do not exist).
-	const ids = (
+	let ids = (
 		await db().meme.findMany({
 			where: { id: { in: input.ids } },
 			select: { id: true },
@@ -623,6 +663,25 @@ export async function bulkMemes(
 	).map((m) => m.id);
 	if (ids.length === 0) {
 		return { updated: 0 };
+	}
+
+	if (
+		input.action === "approve" ||
+		input.action === "archive" ||
+		input.action === "reject"
+	) {
+		const sets = await db().hardSet.findMany({
+			where: { members: { some: { id: { in: ids } } } },
+			select: { readyAt: true, members: { select: { id: true } } },
+		});
+		if (sets.some((set) => !set.readyAt))
+			throw conflict("Wait for all panels to finish importing");
+		ids = Array.from(
+			new Set([
+				...ids,
+				...sets.flatMap((set) => set.members.map((member) => member.id)),
+			]),
+		);
 	}
 
 	switch (input.action) {
@@ -808,12 +867,16 @@ export async function deleteMeme(id: string, user: Viewer): Promise<void> {
 
 	const meme = await db().meme.findUnique({
 		where: { id },
-		select: { id: true, contentType: true, sha256: true },
+		select: { id: true, contentType: true, sha256: true, hardSetId: true },
 	});
 	if (!meme) {
 		throw notFound("Meme not found");
 	}
 
+	if (meme.hardSetId)
+		throw conflict(
+			"Archive the whole hard set instead of deleting an individual panel",
+		);
 	const inPost = await db().postItem.findFirst({
 		where: {
 			memeId: id,

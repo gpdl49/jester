@@ -14,6 +14,7 @@ const CSP = [
 	"style-src 'self' 'unsafe-inline'",
 	`img-src 'self' data: blob: https:${isDev ? " http://localhost:*" : ""}`,
 	"worker-src 'self' blob:",
+	`media-src 'self' https:${isDev ? " http://localhost:*" : ""}`,
 	`connect-src 'self' https:${isDev ? " http://localhost:* ws://localhost:*" : ""}`,
 	"font-src 'self' data:",
 	"manifest-src 'self'",

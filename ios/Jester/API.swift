@@ -184,14 +184,23 @@ struct JesterAPI: Sendable {
 
     /// Direct upload: create a staging upload, PUT the bytes to the presigned
     /// storage URL, then ask Jester to import it.
-    func upload(data: Data, contentType: String) async throws -> Upload {
+    func upload(data: Data, contentType: String, hardSet: HardSetSlot? = nil) async throws -> Upload {
         struct Body: Encodable {
             let contentType: String
             let size: Int
+            let hardSet: HardSetSlot?
         }
         let created: UploadCreated = try await write("/api/uploads", method: "POST",
-                                                     body: Body(contentType: contentType, size: data.count))
-        guard UUID(uuidString: created.upload.id) != nil, let destination = URL(string: created.uploadUrl),
+                                                     body: Body(contentType: contentType, size: data.count, hardSet: hardSet))
+        guard UUID(uuidString: created.upload.id) != nil else { throw JesterError.invalidResponse }
+        if let hardSet {
+            guard created.hardSet == hardSet else {
+                throw JesterError.rejected(status: 409, code: nil, message: "This Jester server does not support grouped uploads yet.")
+            }
+            if created.upload.status == "imported" { return created.upload }
+            if created.upload.status == "complete" { return try await completePanel(created.upload.id, waitForImport: true) }
+        }
+        guard let destination = URL(string: created.uploadUrl),
               Self.isSecure(destination), destination.host == session.mediaHost, destination.fragment == nil,
               destination.port == nil || destination.port == 443,
               created.uploadHeaders.keys.allSatisfy({ !["authorization", "cookie", "host"].contains($0.lowercased()) })
@@ -209,9 +218,20 @@ struct JesterAPI: Sendable {
         guard (200..<300).contains(storage.statusCode) else { throw JesterError.uploadFailed }
 
         try Task.checkCancellation()
-        let completed: Upload = try decode(await request("/api/uploads/\(created.upload.id)/complete", method: "POST"))
-        guard completed.id == created.upload.id else { throw JesterError.invalidResponse }
-        return completed
+        return try await completePanel(created.upload.id, waitForImport: hardSet != nil)
+    }
+
+    private func completePanel(_ id: String, waitForImport: Bool) async throws -> Upload {
+        for attempt in 0...10 {
+            let completed: Upload = try decode(await request("/api/uploads/\(id)/complete", method: "POST"))
+            guard completed.id == id else { throw JesterError.invalidResponse }
+            if waitForImport, completed.status == "failed" {
+                throw JesterError.rejected(status: 422, code: nil, message: completed.error ?? "Panel import failed.")
+            }
+            if !waitForImport || completed.status != "complete" || attempt == 10 { return completed }
+            try await Task.sleep(for: .seconds(1))
+        }
+        throw JesterError.invalidResponse
     }
 
     private static func isSecure(_ url: URL) -> Bool {

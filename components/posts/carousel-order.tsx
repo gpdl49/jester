@@ -25,6 +25,7 @@ export type CarouselOrderProps = {
 	items: PostItemDto[];
 	onChange: (items: PostItemDto[]) => void;
 	disabled?: boolean;
+	lockOrder?: boolean;
 };
 
 function SortableItem({
@@ -32,11 +33,13 @@ function SortableItem({
 	index,
 	onAltTextChange,
 	disabled,
+	lockOrder,
 }: {
 	item: PostItemDto;
 	index: number;
 	onAltTextChange: (val: string) => void;
 	disabled?: boolean;
+	lockOrder?: boolean;
 }) {
 	const {
 		attributes,
@@ -45,7 +48,7 @@ function SortableItem({
 		transform,
 		transition,
 		isDragging,
-	} = useSortable({ id: item.meme.id, disabled });
+	} = useSortable({ id: item.meme.id, disabled: disabled || lockOrder });
 
 	const style = {
 		transform: CSS.Transform.toString(transform),
@@ -70,7 +73,7 @@ function SortableItem({
 				<div className="absolute top-1 left-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
 					#{index + 1}
 				</div>
-				{!disabled && (
+				{!disabled && !lockOrder && (
 					<button
 						type="button"
 						{...attributes}
@@ -99,6 +102,7 @@ export function CarouselOrder({
 	items,
 	onChange,
 	disabled,
+	lockOrder,
 }: CarouselOrderProps) {
 	const sensors = useSensors(
 		useSensor(PointerSensor, {
@@ -113,7 +117,7 @@ export function CarouselOrder({
 
 	const handleDragEnd = (event: DragEndEvent) => {
 		const { active, over } = event;
-		if (!over || active.id === over.id) return;
+		if (lockOrder || !over || active.id === over.id) return;
 
 		const oldIndex = items.findIndex((i) => i.meme.id === active.id);
 		const newIndex = items.findIndex((i) => i.meme.id === over.id);
@@ -141,7 +145,8 @@ export function CarouselOrder({
 	return (
 		<div className="space-y-2">
 			<div className="text-xs font-semibold text-fg">
-				Carousel Order ({items.length} {items.length === 1 ? "item" : "items"})
+				{lockOrder ? "Hard set panel order" : "Carousel order"} ({items.length}{" "}
+				{items.length === 1 ? "item" : "items"})
 			</div>
 			<DndContext
 				sensors={sensors}
@@ -160,6 +165,7 @@ export function CarouselOrder({
 								index={idx}
 								onAltTextChange={(val) => handleAltChange(idx, val)}
 								disabled={disabled}
+								lockOrder={lockOrder}
 							/>
 						))}
 					</div>

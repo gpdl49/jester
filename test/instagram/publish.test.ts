@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { resetEnvCache } from "@/lib/env";
 import { encrypt } from "@/lib/instagram/crypto";
 import { publishPost } from "@/lib/instagram/publish";
-import { memeKey } from "@/lib/s3";
+import { instagramSlideshowKey, memeKey } from "@/lib/s3";
 import { setSettings } from "@/lib/settings";
 import { pngImage } from "@/test/fixtures/images";
 import { describeWithDb, resetDb } from "@/test/helpers/db";
@@ -121,6 +121,55 @@ describeWithDb("instagram publisher state machine", () => {
 			where: { action: "post.publish", subjectId: post.id },
 		});
 		expect(auditEvent).not.toBeNull();
+	});
+
+	it("publishes a slideshow as one Reel container using the staged MP4", async () => {
+		const account = await createInstagramAccount({
+			igUserId: "ig_reel_account",
+			accessTokenEnc: encrypt("valid_token", validKey),
+			isDefault: true,
+		});
+		const first = await createMeme();
+		const second = await createMeme();
+		const post = await createPost([first.id, second.id], {
+			status: "queued",
+			kind: "reel",
+			slideSeconds: 4,
+			accountId: account.id,
+		});
+		fakeS3.upload(
+			instagramSlideshowKey(post.id),
+			Buffer.from("rendered fixture"),
+			"video/mp4",
+		);
+		const requests: URLSearchParams[] = [];
+		const graphFetch: typeof fetch = async (input, init) => {
+			const url = new URL(String(input));
+			if (url.pathname.endsWith("/content_publishing_limit"))
+				return Response.json({ data: [{ quota_usage: 1 }] });
+			if (url.pathname.endsWith("/media") && init?.method === "POST") {
+				requests.push(new URLSearchParams(String(init.body)));
+				return Response.json({ id: "reel_container" });
+			}
+			if (url.pathname.endsWith("/reel_container"))
+				return Response.json({ id: "reel_container", status_code: "FINISHED" });
+			if (url.pathname.endsWith("/media_publish"))
+				return Response.json({ id: "published_reel" });
+			if (url.pathname.endsWith("/published_reel"))
+				return Response.json({
+					id: "published_reel",
+					permalink: "https://www.instagram.com/reel/fixture/",
+				});
+			return new Response(null, { status: 404 });
+		};
+		await publishPost(post.id, { fetch: graphFetch });
+		expect(requests).toHaveLength(1);
+		expect(requests[0]?.get("media_type")).toBe("REELS");
+		expect(requests[0]?.get("video_url")).toContain("/slideshow.mp4");
+		expect(requests[0]?.has("image_url")).toBe(false);
+		expect(
+			await db().post.findUnique({ where: { id: post.id } }),
+		).toMatchObject({ status: "published", igMediaId: "published_reel" });
 	});
 
 	it("publishes a carousel post with child containers and parent container", async () => {

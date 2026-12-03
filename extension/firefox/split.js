@@ -1,6 +1,6 @@
 import { decode, encode, sample, typedBlob, wholeImage } from "./lib/canvas.js";
 import { isAnimated } from "./lib/image.js";
-import { SignedOutError, saveImage } from "./lib/jester.js";
+import { SignedOutError, saveImage, waitForPanelImport } from "./lib/jester.js";
 import { getOrigin } from "./lib/settings.js";
 import {
 	addCut,
@@ -38,6 +38,7 @@ const state = {
 	animated: false,
 	/** @type {number[]} sorted fractions of the height */ cuts: [],
 	/** @type {Panel[]} */ panels: [],
+	/** @type {{ id: string, panels: Panel[] } | null} */ group: null,
 	saving: false,
 	saved: false,
 };
@@ -68,7 +69,7 @@ function computePanels() {
 function render() {
 	const { image } = state;
 	if (!image) return;
-	const locked = state.animated || state.saving || state.saved;
+	const locked = state.animated || state.saving || state.saved || !!state.group;
 	frame.classList.toggle("locked", locked);
 	detectButton.disabled = locked;
 	clearButton.disabled = locked || state.cuts.length === 0;
@@ -128,10 +129,13 @@ function renderPanelList() {
 			: `${state.panels.length} images (${included} selected)`;
 	saveButton.textContent = state.saved
 		? "Saved"
-		: included === 1
-			? "Save 1 image"
-			: `Save ${included} images`;
-	saveButton.disabled = included === 0 || state.saving || state.saved;
+		: state.group
+			? "Retry saving set"
+			: included === 1
+				? "Save 1 image"
+				: `Save as hard set (${included} panels)`;
+	saveButton.disabled =
+		included > 20 || included === 0 || state.saving || state.saved;
 
 	panelList.replaceChildren(
 		...state.panels.map((panel, index) => {
@@ -140,7 +144,10 @@ function renderPanelList() {
 			toggle.type = "checkbox";
 			toggle.checked = panel.include;
 			toggle.disabled =
-				state.saving || state.saved || state.panels.length === 1;
+				state.saving ||
+				state.saved ||
+				!!state.group ||
+				state.panels.length === 1;
 			toggle.ariaLabel = `Include image ${index + 1}`;
 			toggle.addEventListener("change", () => {
 				panel.include = toggle.checked;
@@ -208,7 +215,14 @@ function startDrag(event) {
 }
 
 frame.addEventListener("click", (event) => {
-	if (!state.image || state.animated || state.saving || state.saved) return;
+	if (
+		!state.image ||
+		state.animated ||
+		state.saving ||
+		state.saved ||
+		state.group
+	)
+		return;
 	// Panels ignore pointer events, so clicks on the image land on the overlay.
 	if (event.target !== overlay) return;
 	state.cuts = addCut(state.cuts, pointerFraction(event), state.image.height);
@@ -243,14 +257,21 @@ saveButton.addEventListener("click", async () => {
 	setStatus("Saving…");
 	render();
 	const origin = await getOrigin();
+	const selected = state.panels.filter((panel) => panel.include);
+	if (!state.group && selected.length > 1) {
+		state.group = { id: crypto.randomUUID(), panels: selected };
+	}
+	render();
 	let saved = 0;
 	let failed = 0;
+	/** @type {{panel: Panel, uploadId: string}[]} */
+	const pending = [];
 	const whole = (/** @type {Rect} */ rect) =>
 		rect.x === 0 &&
 		rect.y === 0 &&
 		rect.width === image.width &&
 		rect.height === image.height;
-	for (const panel of state.panels) {
+	for (const [position, panel] of (state.group?.panels ?? selected).entries()) {
 		if (!panel.include) continue;
 		panel.state = "Saving…";
 		panel.error = false;
@@ -260,10 +281,25 @@ saveButton.addEventListener("click", async () => {
 				state.animated || whole(panel.rect)
 					? await wholeImage(blob)
 					: await encode(image, panel.rect, blob.type);
-			await saveImage({ origin }, upload);
-			panel.state = "Saved";
-			panel.include = false;
-			saved++;
+			const response = await saveImage(
+				{ origin },
+				upload,
+				state.group
+					? {
+							id: state.group.id,
+							count: state.group.panels.length,
+							position,
+						}
+					: undefined,
+			);
+			if (state.group && response.status !== "imported") {
+				pending.push({ panel, uploadId: response.id });
+				panel.state = "Importing…";
+			} else {
+				panel.state = "Saved";
+				panel.include = false;
+				saved++;
+			}
 		} catch (error) {
 			panel.error = true;
 			if (error instanceof SignedOutError) {
@@ -282,13 +318,30 @@ saveButton.addEventListener("click", async () => {
 		}
 		renderPanelList();
 	}
+	await Promise.all(
+		pending.map(async ({ panel, uploadId }) => {
+			try {
+				await waitForPanelImport({ origin }, uploadId);
+				panel.state = "Saved";
+				panel.include = false;
+				saved++;
+			} catch (error) {
+				panel.error = true;
+				panel.state = error instanceof Error ? error.message : String(error);
+				failed++;
+			}
+		}),
+	);
+
 	state.saving = false;
 	state.saved = failed === 0;
 	render();
 	status.replaceChildren(
 		failed
 			? `Saved ${saved}, ${failed} failed. Select the failed images and try again. `
-			: `Saved ${saved} ${saved === 1 ? "image" : "images"}. They appear in the library once Jester has imported them. `,
+			: state.group
+				? "Uploaded the set. It appears in the library after all panels import. "
+				: `Saved ${saved} ${saved === 1 ? "image" : "images"}. They appear in the library once Jester has imported them. `,
 		link(`${origin}/memes`, "Open library"),
 	);
 	status.classList.toggle("error", failed > 0);

@@ -3,6 +3,7 @@ import type {
 	UploadDto,
 	UploadStatus,
 } from "@/lib/api/types";
+import { audit } from "@/lib/audit";
 import type { Viewer } from "@/lib/auth";
 import { db } from "@/lib/db";
 import {
@@ -12,6 +13,7 @@ import {
 	notFound,
 	unprocessable,
 } from "@/lib/http/errors";
+import { importHardSetPanel } from "@/lib/jobs/definitions/import-hard-set-panel";
 import { importUpload } from "@/lib/jobs/definitions/import-upload";
 import { enqueue } from "@/lib/jobs/queue";
 import type { CreateUploadInput } from "@/lib/media/schema";
@@ -65,19 +67,66 @@ export async function createUpload(
 		throw unprocessable("File exceeds 25 MiB limit", "too_large");
 	}
 
-	const upload = await db().upload.create({
-		data: {
-			uploaderId: user.id,
-			contentType: input.contentType,
-			size: input.size,
-			status: "pending",
-		},
-	});
+	const data = {
+		uploaderId: user.id,
+		contentType: input.contentType,
+		size: input.size,
+	};
+	const set = input.hardSet;
+	const upload = set
+		? await db().$transaction(async (tx) => {
+				const created = await tx.hardSet.createMany({
+					data: { id: set.id, uploaderId: user.id, panelCount: set.count },
+					skipDuplicates: true,
+				});
+				const group = await tx.hardSet.findUniqueOrThrow({
+					where: { id: set.id },
+				});
+				if (group.uploaderId !== user.id)
+					throw forbidden("Only the uploader may add panels to this set");
+				if (group.panelCount !== set.count)
+					throw conflict("The number of panels in this set cannot change");
+				if (created.count) {
+					await audit(
+						{
+							actorId: user.id,
+							action: "hardSet.create",
+							subjectType: "hardSet",
+							subjectId: set.id,
+							data: { count: set.count },
+						},
+						tx,
+					);
+				}
+				const slot = { hardSetId: set.id, hardSetPosition: set.position };
+				await tx.upload.createMany({
+					data: { ...data, ...slot },
+					skipDuplicates: true,
+				});
+				const reserved = await tx.upload.findUniqueOrThrow({
+					where: { hardSetId_hardSetPosition: slot },
+				});
+				if (reserved.status === "failed" && !reserved.memeId) {
+					return tx.upload.update({
+						where: { id: reserved.id },
+						data: { ...data, status: "pending", error: null },
+					});
+				}
+				if (
+					reserved.size !== data.size ||
+					reserved.contentType !== data.contentType
+				) {
+					throw conflict("This panel position already has a different upload");
+				}
+				return reserved;
+			})
+		: await db().upload.create({ data });
 
 	const presigned = await presignPut(uploadKey(upload.id), input.contentType);
 
 	return {
 		upload: toUploadDto(upload),
+		...(set ? { hardSet: set } : {}),
 		uploadUrl: presigned.url,
 		uploadHeaders: presigned.headers,
 	};
@@ -104,11 +153,20 @@ export async function completeUpload(
 	}
 
 	if (upload.status === "complete" || upload.status === "imported") {
+		if (upload.hardSetId && upload.status === "complete") {
+			await enqueue(
+				importHardSetPanel,
+				{ uploadId: upload.id },
+				{ singletonKey: upload.id },
+			);
+		}
 		return toUploadDto(upload);
 	}
 
 	const head = await headObject(uploadKey(upload.id));
 	if (!head || head.size !== upload.size) {
+		if (upload.hardSetId && upload.status === "failed")
+			return toUploadDto(upload);
 		throw conflict(
 			"Uploaded file does not match declared size or was not uploaded",
 		);
@@ -125,7 +183,15 @@ export async function completeUpload(
 		throw notFound("Upload not found");
 	}
 	if (count === 1) {
-		await enqueue(importUpload, { uploadId: upload.id });
+		if (upload.hardSetId) {
+			await enqueue(
+				importHardSetPanel,
+				{ uploadId: upload.id },
+				{ singletonKey: upload.id },
+			);
+		} else {
+			await enqueue(importUpload, { uploadId: upload.id });
+		}
 	}
 
 	return toUploadDto(updated);

@@ -47,6 +47,9 @@ final class ShareModel {
     private let providers: [NSItemProvider]
     private let directory: URL
     private let transport = URLSessionTransport(resourceTimeout: 300)
+    var keepTogether = false
+    private(set) var hardSetID: UUID?
+    var canGroup: Bool { items.count > 1 && items.allSatisfy { $0.file != nil && $0.preview != nil } }
     private var api: JesterAPI?
     private var uploadTask: Task<Void, Never>?
     private let onFinish: @MainActor () -> Void
@@ -144,6 +147,7 @@ final class ShareModel {
 
     func upload() {
         guard canUpload, let api else { return }
+        if keepTogether && canGroup && hardSetID == nil { hardSetID = UUID() }
         phase = .uploading
         uploadTask = Task { await uploadPending(api) }
     }
@@ -161,7 +165,8 @@ final class ShareModel {
                 }.value
                 try Task.checkCancellation()
                 items[index].status = .uploading
-                _ = try await api.upload(data: prepared.data, contentType: prepared.contentType)
+                let slot = hardSetID.map { HardSetSlot(id: $0, count: items.count, position: index) }
+                _ = try await api.upload(data: prepared.data, contentType: prepared.contentType, hardSet: slot)
                 items[index].status = .uploaded
             } catch is CancellationError {
                 items[index].status = .ready

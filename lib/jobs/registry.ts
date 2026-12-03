@@ -3,6 +3,7 @@ import { analysisMeme } from "@/lib/jobs/definitions/analysis-meme";
 import { attributionFind } from "@/lib/jobs/definitions/attribution-find";
 import { immichDelete } from "@/lib/jobs/definitions/immich-delete";
 import { immichScan } from "@/lib/jobs/definitions/immich-scan";
+import { importHardSetPanel } from "@/lib/jobs/definitions/import-hard-set-panel";
 import { importImmich } from "@/lib/jobs/definitions/import-immich";
 import { importUpload } from "@/lib/jobs/definitions/import-upload";
 import { instagramPublish } from "@/lib/jobs/definitions/instagram-publish";
@@ -21,6 +22,7 @@ export const jobDefinitions: readonly JobDefinition[] = [
 	triageClassify,
 	importImmich,
 	importUpload,
+	importHardSetPanel,
 	mediaRenditions,
 	analysisMeme,
 	attributionFind,

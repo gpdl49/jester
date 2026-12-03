@@ -4,7 +4,13 @@ export const createPostSchema = z.object({
 	memeIds: z
 		.array(z.string().uuid())
 		.min(1, "Post requires at least 1 meme")
-		.max(10, "Post can have at most 10 memes"),
+		.max(20, "A slideshow can have at most 20 panels"),
+	slideshow: z
+		.object({
+			secondsPerPanel: z.number().int().min(2).max(10),
+			finishInInstagram: z.boolean().default(false),
+		})
+		.optional(),
 	caption: z.string().optional(),
 	accountId: z.string().uuid().nullable().optional(),
 	scheduledAt: z.coerce.date().nullable().optional(),

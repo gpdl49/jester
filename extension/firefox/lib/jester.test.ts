@@ -77,6 +77,32 @@ describe("saveImage", () => {
 		});
 	});
 
+	it("preserves a grouped slot on retry and never falls back to an ungrouped upload", async () => {
+		const hardSet = {
+			id: "f8cd1acd-cc8c-4a2b-b511-b54a81e16dbf",
+			count: 3,
+			position: 1,
+		};
+		const unsupported = fakeFetch(json(201, created));
+		await expect(
+			saveImage({ origin, fetch: unsupported.fetch }, png(), hardSet),
+		).rejects.toThrow("does not support grouped uploads");
+		expect(unsupported.calls).toHaveLength(1);
+		const upload = { ...created.upload, status: "complete" };
+		const resumed = fakeFetch(
+			json(201, { ...created, upload, hardSet }),
+			json(200, upload),
+		);
+		await saveImage({ origin, fetch: resumed.fetch }, png(), hardSet);
+		expect(JSON.parse(String(resumed.calls[0]?.init.body)).hardSet).toEqual(
+			hardSet,
+		);
+		expect(resumed.calls.map((call) => call.url)).toEqual([
+			`${origin}/api/uploads`,
+			`${origin}/api/uploads/u1/complete`,
+		]);
+	});
+
 	it("reports a sign-in redirect as signed out", async () => {
 		const redirect = () =>
 			Object.defineProperty(new Response(null, { status: 200 }), "type", {

@@ -19,7 +19,7 @@ original creator, and posts them to an Instagram creator account on a schedule.
 | Ongoing sync | The worker polls Immich every 10 minutes (`updatedAfter` cursor), so screenshots that phone backup uploads to Immich go through the same pipeline. The dashboard also takes direct drag-and-drop uploads, which skip triage. |
 | Analysis | An OpenRouter vision model with strict JSON-schema output returns OCR text, a description, alt text, the meme template, topics, sensitivity flags (NSFW, politics, slurs, **visible personal data** such as names or phone numbers in chat screenshots), quality flags, an era estimate, a postability score, and a caption and hashtag draft. Perceptual hash (64-bit dHash) for near-duplicate detection. |
 | Attribution | Two steps. (1) Clues from the analysis: watermarks, handles, subreddit, site logos. (2) A web-search pass through OpenRouter (`plugins: [{id: "web"}]`) with the OCR text and clues. It returns ranked candidates with a source URL, evidence and confidence; you confirm one. A `ReverseImageSearchProvider` interface ships with a no-op implementation so a paid provider can be added later. |
-| Instagram | Instagram API with Unified Login (Facebook Login for Business dialog; `graph.facebook.com`; Business Integration System User token; permissions `instagram_basic` and `instagram_content_publish`; no Facebook Page, but a business portfolio). Single images and carousels of up to 10. A per-post JPEG rendition at 1080 px wide, padded to a ratio between 4:5 and 1.91:1, is served by a presigned S3 URL. A scheduler fills posting slots from the approved queue. The app enforces `content_publishing_limit` itself. |
+| Instagram | Instagram API with Unified Login (Facebook Login for Business dialog; `graph.facebook.com`; Business Integration System User token; permissions `instagram_basic` and `instagram_content_publish`; no Facebook Page, but a business portfolio). Single images, carousels of up to 10, and slideshow Reels. A per-post JPEG rendition at 1080 px wide, padded to a ratio between 4:5 and 1.91:1, is served by a presigned S3 URL. A scheduler fills posting slots from the approved queue. The app enforces `content_publishing_limit` itself. |
 | AI budget | Every OpenRouter call is recorded in `AiUsage` with its cost. A daily budget (`AI_DAILY_BUDGET_USD`, default 3) pauses AI jobs until the next UTC day; the OpenRouter key has a monthly hard limit. |
 | CI | In the jester repo: lint, typecheck and tests on `ubuntu-latest`; the image is built with buildah, also on GitHub-hosted runners (the repo is public; the self-hosted ARC runners serve private repos only), and published as `ghcr.io/gpdl49/jester:main`, then rolled out by Flux image automation on Sinkhole. |
 
@@ -59,6 +59,7 @@ media/<memeId>/original.<ext>    # exact bytes from Immich or the upload (jpg|pn
 media/<memeId>/display.webp      # longest edge 1600 px, EXIF stripped, orientation applied
 media/<memeId>/thumb.webp        # longest edge 400 px
 uploads/<uploadId>               # direct-upload staging, deleted after import (abort/expire after 1 day)
+ig/<postId>/slideshow.mp4        # 1080 × 1920 H.264 slideshow, immutable for this draft
 ig/<postId>/<position>.jpg       # Instagram rendition: sRGB JPEG q90, width 1080, ratio clamped to [4:5, 1.91:1] by padding
 ```
 
@@ -147,7 +148,7 @@ Duplicates: an import whose SHA-256 equals an existing meme's (or whose dHash is
 - `Upload`: `id`, `uploaderId`, `contentType`, `size`, `status` (`pending` | `complete` | `imported` | `failed`), `memeId`, timestamps.
 - `ImmichDeletion`: `id`, `immichAssetId`, `immichId`, `memeId`, `status` (`pending` | `done` | `skipped` | `failed`), `verifiedSha256`, `error`, `at`.
 - `InstagramAccount`: `id`, `igUserId` unique, `username`, `accessTokenEnc`, `tokenExpiresAt` (null = never expires), `needsReconnect` (Meta rejected the token), `connectedById`, `isDefault`, timestamps.
-- `Post`: `id`, `accountId`, `kind` (`image` | `carousel`), `status` (`draft` | `queued` | `publishing` | `published` | `failed` | `cancelled`), `caption`, `scheduledAt` (nullable: next free slot), `slotId`, `containerIds` string[], `igMediaId`, `permalink`, `publishedAt`, `attempts`, `error`, `createdById`, timestamps. `PostItem`: `postId`, `memeId`, `position` (0–9), `altText`; unique (`postId`, `position`). A meme can be in at most one non-cancelled post.
+- `Post`: `id`, `accountId`, `kind` (`image` | `carousel` | `reel`), `status` (`draft` | `queued` | `publishing` | `published` | `failed` | `cancelled`), `caption`, `scheduledAt` (nullable: next free slot), `slotId`, `containerIds` string[], `igMediaId`, `permalink`, `publishedAt`, `attempts`, `error`, `createdById`, timestamps. `PostItem`: `postId`, `memeId`, `position` (0–9 for carousel, 0–19 for slideshow), `altText`; unique (`postId`, `position`). A meme can be in at most one non-cancelled post.
 - `ScheduleSlot`: `id`, `accountId`, `weekday` (0–6, 0 = Sunday), `time` (`HH:MM` in `SCHEDULE_TIMEZONE`), `enabled`.
 - `AiUsage`: `id`, `kind`, `model`, `promptTokens`, `completionTokens`, `costUsd`, `at`, `refId`.
 - `AuditEvent`: `id`, `actorId` (null for the system), `action` (e.g. `meme.approve`, `immich.delete`, `post.publish`), `subjectType`, `subjectId`, `data` JSON, `at`.
@@ -159,12 +160,13 @@ Duplicates: an import whose SHA-256 equals an existing meme's (or whose dHash is
 | `immich.scan` | `{mode: "backfill" \| "incremental"}` | Cron every `IMMICH_SYNC_INTERVAL_MINUTES`. Each run first re-enqueues `import.immich` (singletonKey = asset id) for assets `accepted` over 30 minutes ago with no meme. Backfill is keyset-paged through `POST /search/metadata` (`type: IMAGE`, `withExif`, size 500, ordered by `fileCreatedAt`, `takenAfter = backfillCursor − 1 ms`, deduped by id) so deletions during the backfill never shift pages; on completion `cursor = backfillStartedAt − 5 min`. Incremental uses `updatedAfter = cursor − 5 min` (re-reads are idempotent). Runs the smart-search queries (top 250 each) once per backfill and on each incremental run limited by `createdAfter`. Upserts `ImmichAsset`, scores it, enqueues `triage.classify` for new assets over the threshold. Assets that disappear from Immich (`withDeleted`/trashed) before import get `triageStatus: error` and the note `gone`. |
 | `triage.classify` | `{immichAssetId}` | Fetches `GET /assets/{id}/thumbnail?size=preview`, calls the triage model, sets `memeProbability` and `scored`, and auto-accepts above the threshold when enabled. Concurrency 4, respects the budget. A spent budget defers to the next UTC day and AI disabled/paused defers 1 hour (status stays `pending`). Never overwrites a decision made while the call ran. Retries twice on network errors only. |
 | `import.immich` | `{immichAssetId}` | Downloads `/assets/{id}/original` to `/tmp` while streaming SHA-1 and SHA-256. A mismatch with `checksum` fails the job and nothing is deleted. Then PutObject with `ChecksumSHA256`, HeadObject verify (strict), create `Meme`, generate renditions, write a pending `ImmichDeletion` with the verified SHA-256, and claim the asset with a conditional `accepted → imported` update; if the asset was reset meanwhile, the new meme and its objects are rolled back. Then enqueue `analysis.meme` and `immich.delete`. A duplicate (same SHA-256) re-verifies the existing meme's S3 original before linking. Over 100 MiB → `error`. Idempotent per asset. |
+| `import.hard-set-panel` | `{uploadId}` | Imports and assigns an ordered panel; an older worker cannot consume the grouped upload queue. |
 | `import.upload` | `{uploadId}` | Same steps from the `uploads/` staging object; deletes the staging object at the end. |
 | `immich.delete` | `{immichAssetId}` | Re-verifies with HeadObject that the S3 original exists and its SHA-256 matches, then `DELETE /assets {ids:[id], force:true}`. A 404 from Immich counts as done. Verifies against the pending `ImmichDeletion`'s SHA-256. Writes `ImmichDeletion` and an `immich.delete` `AuditEvent` for every outcome (`data.status`: done, skipped, failed). Honours `IMMICH_DELETE_ENABLED` and the `immich.deletePaused` setting. |
 | `media.renditions` | `{memeId}` | display/thumb WebP, blurhash, dHash, and the duplicate check. |
 | `analysis.meme` | `{memeId}` | Vision analysis on `display.webp` with a strict JSON schema; applies the fields to the `Meme` (AI fields only, never overwriting user-edited fields, tracked in `Meme.userEdited` string[]); upserts AI tags. |
 | `attribution.find` | `{memeId}` | Clue prompt plus web search; stores ranked candidates. Never retries automatically. |
-| `instagram.render` | `{postId}` | Builds the `ig/<postId>/<n>.jpg` renditions. |
+| `instagram.render` | `{postId}` | Builds JPEG renditions for still posts or the MP4 rendition for a slideshow Reel. |
 | `instagram.publish` | `{postId}` | See Instagram below. |
 | `scheduler.tick` | `{}` | Cron every minute. Re-slots queued posts more than 2 h overdue (after a pause or outage) instead of bursting them. Re-enqueues posts stuck in `publishing`. Assigns slots to queued posts without `scheduledAt` (FIFO by queue position) and enqueues `instagram.publish` for due posts (`scheduledAt ≤ now`, `status: queued`) with `singletonKey: postId` on a `stately` queue. |
 | `instagram.refresh-tokens` | `{}` | Daily cron; system-user tokens are not refreshed. Checks each token with `debug_token`, keeps `tokenExpiresAt` in sync (`expires_at` 0 = null) and sets `needsReconnect` for invalid tokens. |
@@ -194,8 +196,8 @@ POST   /memes/{id}/attribution/{candidateId}/confirm  -> MemeDetail (sets attrib
 POST   /memes/{id}/attribution/{candidateId}/reject   -> MemeDetail
 GET    /tags                                      -> {name, kind, count}[]
 
-POST   /uploads                                  {contentType, size} -> 201 {upload, uploadUrl, uploadHeaders}  (≤ 25 MiB, jpg/png/webp/gif)
-POST   /uploads/{id}/complete                    -> Upload (queues import.upload; idempotent)
+POST   /uploads                                  {contentType, size, hardSet?: {id, position, count}} -> 201 {upload, uploadUrl, uploadHeaders}  (≤ 25 MiB, jpg/png/webp/gif)
+POST   /uploads/{id}/complete                    -> Upload (queues import.upload or import.hard-set-panel; idempotent)
 
 GET    /instagram/accounts                       -> InstagramAccount[] (no tokens)
 GET    /instagram/connect                        -> 302 to the Facebook Login for Business dialog (admin; state cookie)
@@ -204,10 +206,13 @@ DELETE /instagram/accounts/{id}                  -> 204 (admin)
 GET    /instagram/accounts/{id}/limit            -> {used, total}
 
 GET    /posts?status=&from=&to=&cursor=          -> {items: PostSummary[], nextCursor}
-POST   /posts                                    {memeIds[1..10], caption?, accountId?, scheduledAt?, status?: "draft"|"queued"} -> 201 PostDetail (caption defaults from the template)
+POST   /posts                                    {memeIds, caption?, accountId?, scheduledAt?, status?: "draft"|"queued", slideshow?: {secondsPerPanel, finishInInstagram?}} -> 201 PostDetail (caption defaults from the template)
 GET    /posts/{id}                               -> PostDetail
 PATCH  /posts/{id}                               {caption?, memeIds?, scheduledAt?|null, status?: "draft"|"queued"|"cancelled", altTexts?} -> PostDetail (409 once publishing)
 POST   /posts/{id}/publish-now                   -> 202 PostDetail
+POST   /posts/{id}/slideshow                     -> 202 {accepted} (web; enqueues instagram.render)
+GET    /posts/{id}/slideshow?status=1            -> {ready} (web)
+GET    /posts/{id}/slideshow?download=1          -> 302 signed MP4 (web; download is optional)
 POST   /posts/reorder                            {ids[]} -> 204 (queue order for unscheduled queued posts)
 GET    /schedule/slots | PUT /schedule/slots     ScheduleSlot[] (admin for PUT)
 GET    /schedule/preview?days=14                 -> {at, postId|null}[]
@@ -236,6 +241,15 @@ Error = {error: string, message: string}  (400, 401, 403, 404, 409, 422, 429 bud
 `/` dashboard (stats, sync status, next posts, AI spend) · `/triage` review queue (large grid, keyboard: `a` accept, `r` reject, `j/k` move, `shift` to select a range, "accept all ≥ x") · `/memes` library (grid with filters, full-text search, bulk actions) · `/memes/[id]` detail (image, AI fields editable, tags, sensitivity warnings, attribution panel with candidates and evidence links, duplicates, "add to post") · `/upload` (drag and drop, multiple files) · `/queue` (drag to reorder queued posts, drafts, caption editor with a live Instagram-style preview and character and hashtag counters) · `/calendar` (two-week slot view) · `/posts/[id]` · `/settings` (Instagram accounts, schedule slots, thresholds, smart-search queries, caption template, budgets, kill switches; admin) · `/activity` (audit log, Immich deletions).
 
 UI: dark-first, dense, desktop-first and usable on a phone. Uses Radix primitives and Tailwind; no component library beyond what Wardrobe uses.
+
+### Hard sets, soft carousels and slideshows
+
+- A hard set represents parts of the same work. The web screenshot splitter can save a hard set, the Firefox split editor groups the selected panels, and the native share extension offers **Keep these images together**. Position is zero-based and the upload request carries a client-generated set UUID, fixed count (2–20), and position. The server reserves that slot for the uploader and echoes the accepted slot in the create response. Clients check this echo before putting bytes into S3. The existing native upload routes and credential-free S3 PUT are sufficient.
+- `HardSet` records the uploader, panel count and readiness. Each `Upload` and `Meme` may belong to one hard-set position. Slot reservations are idempotent. A hard set enters the library as one cover (position zero) after every original has imported. Hidden panels remain available within that detail view and full-text matches on a panel lead to the cover. Approval, rejection and archiving apply to all panels. Individual hard-set panels cannot be purged. The original screenshot in a web split remains its own source asset.
+- Exact deduplication stays global. A matching image in another set or in the standalone library is not silently moved into a new set. The conflicting panel fails import. A failed slot can accept a replacement. An incomplete set stays out of the library and queue.
+- A hard set can create a draft using its cover ID or all member IDs in their saved order. A carousel holds at most 10 panels. A slideshow Reel can use up to 20 hard-set panels, at 2–10 seconds per panel, with timing fixed when the draft is created. Hard-set posts cannot replace, reorder or mix their panels with other memes. Soft carousels use the existing ordered meme IDs, and their constituent library entries retain normal eligibility and existing active-post conflict rules.
+- The worker uses FFmpeg to render an EXIF-oriented, padded 1080 × 1920 H.264 MP4 and keeps temporary files under `/tmp`. The existing `instagram.render` job supports the draft preview on demand. A scheduled Reel uses a presigned MP4, a `REELS` container and the existing publish state machine. The protected web preview route returns short-lived signed URLs.
+- **Finish in Instagram** keeps a draft out of the Jester scheduler and rejects publish-now. Download the MP4 and copy the caption, then select a track, save a draft or publish in Instagram. The app does not request music-library tracks through Meta's publishing API. [Meta IG User Media reference](https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media)
 
 ## Work breakdown (parallel build)
 
@@ -298,7 +312,7 @@ NetworkPolicy egress for both Deployments: DNS, `jester-pg` on 5432, and 443 to 
 
 Deferred; not in v1.
 
-- Videos and GIFs as Reels (v1 imports images only; GIFs post their first frame as a still and are marked).
+- Direct video uploads and animated GIFs as Reels. Slideshow Reels use still frames from a hard set.
 - Stories, engagement insights (`instagram_manage_insights`) and best-time-to-post.
 - An iOS Shortcut ingest endpoint with a personal token (phone backup to Immich covers new screenshots for now).
 - A paid reverse image search provider (SerpApi Google Lens) behind `ReverseImageSearchProvider`.

@@ -142,6 +142,11 @@ export function MemeCard({
 						{meme.status}
 					</span>
 
+					{meme.hardSet && (
+						<span className="rounded-full bg-accent/10 px-2 py-0.5 font-medium text-accent">
+							Hard set · {meme.hardSet.count} panels
+						</span>
+					)}
 					{meme.postStatus && (
 						<span className="rounded-full bg-violet-500/10 px-2 py-0.5 font-medium text-[10px] text-violet-600 dark:text-violet-400">
 							Post: {meme.postStatus}

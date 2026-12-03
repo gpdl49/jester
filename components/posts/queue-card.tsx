@@ -105,6 +105,13 @@ export function QueueCard({
 							{post.status}
 						</span>
 
+						{post.slideshow && (
+							<span className="text-xs text-faint">
+								{post.slideshow.finishInInstagram
+									? "Finish in Instagram"
+									: "Reel"}
+							</span>
+						)}
 						{post.queuePosition !== null && post.status === "queued" && (
 							<span className="text-xs font-mono text-faint">
 								#{post.queuePosition} in queue
@@ -145,15 +152,17 @@ export function QueueCard({
 
 				{(post.status === "draft" || post.status === "queued") && (
 					<>
-						<Button
-							variant="secondary"
-							size="sm"
-							onClick={() => onPublishNow?.(post.id)}
-							title="Publish to Instagram immediately"
-						>
-							<Send className="size-3.5" />
-							Publish now
-						</Button>
+						{!post.slideshow?.finishInInstagram && (
+							<Button
+								variant="secondary"
+								size="sm"
+								onClick={() => onPublishNow?.(post.id)}
+								title="Publish to Instagram immediately"
+							>
+								<Send className="size-3.5" />
+								Publish now
+							</Button>
+						)}
 
 						<Button
 							variant="ghost"

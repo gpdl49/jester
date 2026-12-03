@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import sharp, { type Metadata } from "sharp";
+import { audit } from "@/lib/audit";
 import { db } from "@/lib/db";
 import { immich } from "@/lib/immich/client";
 import { PermanentJobError } from "@/lib/jobs/define";
@@ -389,6 +390,33 @@ const FORMAT_MIMES: Record<string, string> = {
  * 5. Deletes the staging object and marks upload imported.
  * 6. Enqueues media.renditions and analysis.meme (for new memes).
  */
+async function finishHardSet(id: string | null): Promise<void> {
+	if (!id) return;
+	await db().$transaction(async (tx) => {
+		const set = await tx.hardSet.findUniqueOrThrow({ where: { id } });
+		if (set.readyAt) return;
+		const imported = await tx.upload.count({
+			where: { hardSetId: id, status: "imported" },
+		});
+		if (imported !== set.panelCount) return;
+		const ready = await tx.hardSet.updateMany({
+			where: { id, readyAt: null },
+			data: { readyAt: new Date() },
+		});
+		if (ready.count) {
+			await audit(
+				{
+					actorId: set.uploaderId,
+					action: "hardSet.ready",
+					subjectType: "hardSet",
+					subjectId: id,
+				},
+				tx,
+			);
+		}
+	});
+}
+
 export async function importFromUpload(
 	uploadId: string,
 ): Promise<{ memeId: string }> {
@@ -398,6 +426,7 @@ export async function importFromUpload(
 	}
 
 	if (upload.status === "imported" && upload.memeId) {
+		await finishHardSet(upload.hardSetId);
 		return { memeId: upload.memeId };
 	}
 
@@ -410,6 +439,15 @@ export async function importFromUpload(
 	const stagingKey = uploadKey(upload.id);
 	const head = await headObject(stagingKey);
 	if (!head) {
+		if (upload.hardSetId) {
+			await db().upload.update({
+				where: { id: upload.id },
+				data: {
+					status: "failed",
+					error: "The staged panel is missing. Retry this upload.",
+				},
+			});
+		}
 		throw new PermanentJobError(`Staging object ${stagingKey} not found in S3`);
 	}
 
@@ -462,6 +500,29 @@ export async function importFromUpload(
 	});
 
 	if (existingMeme) {
+		if (
+			upload.hardSetId &&
+			(existingMeme.hardSetId !== upload.hardSetId ||
+				existingMeme.hardSetPosition !== upload.hardSetPosition)
+		) {
+			const message =
+				"This panel already exists in Jester. Trim it differently before retrying.";
+			await deleteObjects([stagingKey]);
+			await db().upload.update({
+				where: { id: upload.id },
+				data: { status: "failed", error: message },
+			});
+			throw new PermanentJobError(message);
+		}
+		if (!upload.hardSetId && existingMeme.hardSetId) {
+			const message = "This image already belongs to a hard set.";
+			await deleteObjects([stagingKey]);
+			await db().upload.update({
+				where: { id: upload.id },
+				data: { status: "failed", error: message },
+			});
+			throw new PermanentJobError(message);
+		}
 		// The staging object is about to be deleted: make sure the existing
 		// meme's original really holds these bytes (a failed earlier import may
 		// have left the row without its object).
@@ -471,10 +532,12 @@ export async function importFromUpload(
 			data: {
 				status: "imported",
 				memeId: existingMeme.id,
+				error: null,
 			},
 		});
+		await finishHardSet(upload.hardSetId);
 		await deleteObjects([stagingKey]);
-		if (repaired) {
+		if (repaired || upload.hardSetId) {
 			await enqueue(mediaRenditions, { memeId: existingMeme.id });
 			await enqueue(analysisMeme, { memeId: existingMeme.id });
 		}
@@ -484,6 +547,8 @@ export async function importFromUpload(
 	const meme = await db().meme.create({
 		data: {
 			source: "upload",
+			hardSetId: upload.hardSetId,
+			hardSetPosition: upload.hardSetPosition,
 			status: "inbox",
 			contentType: upload.contentType,
 			size: buffer.byteLength,
@@ -511,9 +576,11 @@ export async function importFromUpload(
 		data: {
 			status: "imported",
 			memeId: meme.id,
+			error: null,
 		},
 	});
 
+	await finishHardSet(upload.hardSetId);
 	await deleteObjects([stagingKey]);
 
 	await enqueue(mediaRenditions, { memeId: meme.id });

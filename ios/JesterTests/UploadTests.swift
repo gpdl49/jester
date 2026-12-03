@@ -207,6 +207,26 @@ final class UploadAPITests: XCTestCase {
         XCTAssertTrue(requests.allSatisfy { $0.value(forHTTPHeaderField: "Cookie") == nil })
     }
 
+    func testGroupedPanelDoesNotPutBytesWhenServerIgnoresItsSlot() async throws {
+        let slot = HardSetSlot(id: UUID(), count: 3, position: 1)
+        let script = UploadScript([{ request in
+            let body = try Self.json(request)
+            let group = try XCTUnwrap(body["hardSet"] as? [String: Any])
+            XCTAssertEqual(group["id"] as? String, slot.id.uuidString)
+            XCTAssertEqual(group["count"] as? Int, 3)
+            XCTAssertEqual(group["position"] as? Int, 1)
+            return Fixture.reply(request, UploadFixtures.created(), status: 201)
+        }])
+        do {
+            _ = try await api(script).upload(data: Data([1, 2, 3, 4]), contentType: "image/png", hardSet: slot)
+            XCTFail("A grouped upload requires acknowledgement of the slot")
+        } catch let error as JesterError {
+            XCTAssertEqual(error, .rejected(status: 409, code: nil, message: "This Jester server does not support grouped uploads yet."))
+        }
+        let requests = await script.requests
+        XCTAssertEqual(requests.count, 1)
+    }
+
     func testUploadOnlyPutsToTheExactHTTPSMediaHost() async throws {
         let host = UploadFixtures.mediaHost
         for url in ["https://\(host).attacker.invalid/upload", "http://\(host)/upload", "https://\(host):444/upload",

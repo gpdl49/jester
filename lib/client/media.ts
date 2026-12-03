@@ -7,6 +7,7 @@ import { api } from "./api";
 export async function createUpload(params: {
 	contentType: string;
 	size: number;
+	hardSet?: { id: string; position: number; count: number };
 }): Promise<UploadCreatedDto> {
 	return api.post<UploadCreatedDto>("/uploads", params);
 }
@@ -58,4 +59,16 @@ export function uploadToPresignedUrl(
 		xhr.onabort = () => reject(new Error("S3 upload was aborted"));
 		xhr.send(file);
 	});
+}
+
+export async function waitForPanelImport(uploadId: string): Promise<UploadDto> {
+	// A slow worker may still be processing when the UI returns. It owns the
+	// remaining work once completion is accepted.
+	for (let attempt = 0; ; attempt++) {
+		const upload = await getUpload(uploadId);
+		if (upload.status === "failed")
+			throw new Error(upload.error ?? "Panel import failed");
+		if (upload.status === "imported" || attempt === 20) return upload;
+		await new Promise((resolve) => setTimeout(resolve, 1500));
+	}
 }

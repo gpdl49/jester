@@ -49,7 +49,7 @@ export function normalizeOrigin(input) {
  *   origin: string,
  *   fetch?: typeof fetch,
  * }} JesterOptions
- * @typedef {{id: string, status: string, memeId: string | null}} Upload
+ * @typedef {{id: string, status: string, memeId: string | null, error?: string | null}} Upload
  */
 
 /**
@@ -131,9 +131,10 @@ function checkUploadUrl(uploadUrl, origin) {
  * (without cookies), then mark it complete so Jester imports it.
  * @param {JesterOptions} options
  * @param {Blob} blob must already be an accepted type within the size limit
+ * @param {{id: string, count: number, position: number}} [hardSet]
  * @returns {Promise<Upload>}
  */
-export async function saveImage(options, blob) {
+export async function saveImage(options, blob, hardSet) {
 	if (!UPLOAD_TYPES.includes(blob.type)) {
 		throw new JesterError(`Jester can't store ${blob.type || "this file"}.`, 0);
 	}
@@ -144,11 +145,31 @@ export async function saveImage(options, blob) {
 			"too_large",
 		);
 	}
-	/** @type {{upload: Upload, uploadUrl: string, uploadHeaders: Record<string, string>}} */
+	/** @type {{upload: Upload, uploadUrl: string, uploadHeaders: Record<string, string>, hardSet?: { id: string, count: number, position: number }}} */
 	const created = await call(options, "/uploads", {
 		contentType: blob.type,
 		size: blob.size,
+		...(hardSet ? { hardSet } : {}),
 	});
+	if (
+		hardSet &&
+		(created.hardSet?.id !== hardSet.id ||
+			created.hardSet?.count !== hardSet.count ||
+			created.hardSet?.position !== hardSet.position)
+	) {
+		throw new JesterError(
+			"This Jester server does not support grouped uploads yet.",
+			409,
+		);
+	}
+	if (hardSet && created.upload.status === "imported") return created.upload;
+	if (hardSet && created.upload.status === "complete") {
+		return call(
+			options,
+			`/uploads/${encodeURIComponent(created.upload.id)}/complete`,
+			{},
+		);
+	}
 	checkUploadUrl(created.uploadUrl, options.origin);
 	const send = options.fetch ?? fetch;
 	const put = await send(created.uploadUrl, {
@@ -169,4 +190,19 @@ export async function saveImage(options, blob) {
 		`/uploads/${encodeURIComponent(created.upload.id)}/complete`,
 		{},
 	);
+}
+
+/** @param {JesterOptions} options @param {string} uploadId */
+export async function waitForPanelImport(options, uploadId) {
+	for (let attempt = 0; ; attempt++) {
+		/** @type {Upload} */
+		const upload = await call(
+			options,
+			`/uploads/${encodeURIComponent(uploadId)}`,
+		);
+		if (upload.status === "failed")
+			throw new JesterError(upload.error ?? "Panel import failed.", 422);
+		if (upload.status === "imported" || attempt === 20) return upload;
+		await new Promise((resolve) => setTimeout(resolve, 1500));
+	}
 }

@@ -56,6 +56,9 @@ struct MemePicker: View {
                                 Thumbnail(api: api, path: meme.renditionsReady ? meme.thumbUrl : nil, size: 80)
                                 VStack(alignment: .leading) {
                                     Text(meme.title).lineLimit(3)
+                                    if let count = meme.hardSet?.count {
+                                        Text("Hard set · \(count) panels").font(.caption)
+                                    }
                                     if !meme.canSelect(for: postID) {
                                         Text("Already in a post").font(.caption).foregroundStyle(.secondary)
                                     }
@@ -67,7 +70,7 @@ struct MemePicker: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(!isSelected && (!meme.canSelect(for: postID) || selected.count == 10))
+                        .disabled(!isSelected && !canAdd(meme))
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                     if loading || loadedSearch != search {
@@ -112,10 +115,17 @@ struct MemePicker: View {
         (results.first { $0.id == meme.id } ?? meme).canSelect(for: postID)
     }
 
+    private func canAdd(_ meme: Meme) -> Bool {
+        guard meme.canSelect(for: postID), selected.count < 10,
+              !selected.contains(where: { $0.hardSet != nil }) else { return false }
+        if let set = meme.hardSet { return postID == nil && selected.isEmpty && set.count <= 10 }
+        return true
+    }
+
     private func toggle(_ meme: Meme) {
         saveError = nil
         if let index = selected.firstIndex(where: { $0.id == meme.id }) { selected.remove(at: index) }
-        else if meme.canSelect(for: postID), selected.count < 10 { selected.append(meme) }
+        else if canAdd(meme) { selected.append(meme) }
     }
 
     private func confirm() async {

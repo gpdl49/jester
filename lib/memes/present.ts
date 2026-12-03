@@ -19,12 +19,15 @@ import type {
 	Tag,
 } from "@/lib/generated/prisma/client";
 
+type HardSetSummary = { id: string; panelCount: number };
 export type MemeWithRelations = Meme & {
+	hardSet?: HardSetSummary | null;
 	tags?: (MemeTag & { tag: Tag })[];
 	postItems?: (PostItem & { post: Post })[];
 };
 
 export type MemeDetailWithRelations = Meme & {
+	hardSet?: (HardSetSummary & { members: { id: string }[] }) | null;
 	tags?: (MemeTag & { tag: Tag })[];
 	postItems?: (PostItem & {
 		post: Post & { items?: { memeId: string; position: number }[] };
@@ -79,6 +82,15 @@ export function presentMemeSummary(row: MemeWithRelations): MemeSummaryDto {
 
 	return {
 		id: row.id,
+		...(row.hardSet && row.hardSetPosition !== null
+			? {
+					hardSet: {
+						id: row.hardSet.id,
+						count: row.hardSet.panelCount,
+						position: row.hardSetPosition,
+					},
+				}
+			: {}),
 		source: row.source,
 		status: row.status,
 		width: row.width,
@@ -119,6 +131,9 @@ export function presentMemeDetail(row: MemeDetailWithRelations): MemeDetailDto {
 
 	return {
 		...summary,
+		...(row.hardSet
+			? { hardSetMemberIds: row.hardSet.members.map((member) => member.id) }
+			: {}),
 		contentType: row.contentType,
 		size: row.size,
 		sha256: row.sha256,

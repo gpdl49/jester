@@ -11,6 +11,8 @@ an image and choose:
   it and use × to remove it. Untick parts you don't want, then save. Animated
   images are saved whole.
 
+Keeping multiple panels saves one ordered hard set in Jester. The panels appear together once import completes.
+
 Uploads use Jester's direct-upload API (`POST /api/uploads`, a PUT to the
 presigned S3 URL, then `POST /api/uploads/{id}/complete`), so saved images
 skip triage like drag-and-drop uploads. The extension sends Jester requests
@@ -27,7 +29,7 @@ are PNG. Anything over Jester's 25 MiB limit is re-encoded as JPEG.
 The extension needs desktop Firefox 140 or later, which shows Mozilla's
 built-in data consent at install. It declares one required data category,
 `websiteContent`: the images it uploads come from web pages. Jester receives
-only the image bytes, their type and size, and the browser's own Jester
+the image bytes, their type and size, a generated set ID and panel position/count for grouped saves, and the browser's own Jester
 session cookie; page and image addresses are never sent. Firefox for Android
 is not supported (it has no context menus).
 
