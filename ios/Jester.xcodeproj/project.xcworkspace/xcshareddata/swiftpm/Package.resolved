@@ -1,0 +1,14 @@
+{
+  "originHash" : "0da2bfe947f6726ce9d197832545e63971a89b6de5d2856da31f5b722c26d462",
+  "pins" : [
+    {
+      "identity" : "ios-shared",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/gpdl49/ios-shared.git",
+      "state" : {
+        "revision" : "227b7946a2d176425eb919fc32f4e697e0208d80"
+      }
+    }
+  ],
+  "version" : 3
+}

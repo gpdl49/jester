@@ -1,25 +1,79 @@
 import AuthenticationServices
+import SharedOIDC
 import UIKit
 
 // App-only: interactive sign-in presents from the active window scene, which
 // app extensions cannot access. The share extension only restores sessions.
 
-extension OAuthNativeSignIn {
+@MainActor
+final class OAuthNativeSignIn: NativeSignIn {
+    private let configuration: NativeAuthConfiguration
+    private let oauth: OIDCClient?
+    private let store: any NativeCredentialStore
+    private let browser: any OIDCBrowser
+    private var active: NativeTokenSession?
+
+    var isAvailable: Bool { oauth != nil }
+
+    init(configuration: NativeAuthConfiguration, transport: any HTTPTransport,
+         store: any NativeCredentialStore, browser: any OIDCBrowser) {
+        self.configuration = configuration
+        oauth = configuration.oidcClient(transport: transport)
+        self.store = store
+        self.browser = browser
+    }
+
     convenience init(configuration: NativeAuthConfiguration = NativeAuthConfiguration()) {
         self.init(configuration: configuration, transport: URLSessionTransport(),
                   store: KeychainCredentialStore(configuration: configuration),
                   browser: SystemAuthBrowser())
     }
+
+    func restore() async throws -> JesterSession? {
+        guard let oauth, let tokens = try NativeTokenSession.restore(oauth: oauth, store: store) else { return nil }
+        active = tokens
+        return tokens.session(configuration: configuration)
+    }
+
+    func signIn() async throws -> JesterSession {
+        guard let oauth else { throw NativeAuthError.configuration }
+        let credentials: OIDCCredentials
+        do {
+            credentials = try await oauth.signIn(using: browser)
+        } catch let error as OIDCError {
+            throw error.jesterError
+        }
+        guard let refreshToken = credentials.refreshToken else { throw NativeAuthError.invalidResponse }
+        do {
+            try Task.checkCancellation()
+            try store.save(credentials)
+        } catch {
+            try? await oauth.revoke(refreshToken: refreshToken)
+            throw error
+        }
+        let tokens = NativeTokenSession(credentials: credentials, oauth: oauth, store: store)
+        active = tokens
+        return tokens.session(configuration: configuration)
+    }
+
+    func signOut() async throws {
+        if let active {
+            self.active = nil
+            try await active.signOut()
+        } else {
+            try store.clear()
+        }
+    }
 }
 
 @MainActor
-final class SystemAuthBrowser: NSObject, NativeAuthBrowser, ASWebAuthenticationPresentationContextProviding {
+final class SystemAuthBrowser: NSObject, OIDCBrowser, ASWebAuthenticationPresentationContextProviding {
     private var session: ASWebAuthenticationSession?
     private var anchor: ASPresentationAnchor?
     private var callback: CheckedContinuation<URL, Error>?
     private var attempt: UUID?
 
-    func open(_ url: URL, callbackScheme: String) async throws -> URL {
+    func authenticate(url: URL, callbackScheme: String) async throws -> URL {
         guard session == nil,
               let window = UIApplication.shared.connectedScenes
                 .compactMap({ $0 as? UIWindowScene })
@@ -33,7 +87,7 @@ final class SystemAuthBrowser: NSObject, NativeAuthBrowser, ASWebAuthenticationP
             try await withCheckedThrowingContinuation { continuation in
                 callback = continuation
                 if Task.isCancelled {
-                    finish(id, with: .failure(CancellationError()))
+                    finish(id, with: .failure(OIDCError.cancelled))
                     return
                 }
                 let session = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { url, error in
@@ -41,7 +95,7 @@ final class SystemAuthBrowser: NSObject, NativeAuthBrowser, ASWebAuthenticationP
                     if let url {
                         result = .success(url)
                     } else if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin {
-                        result = .failure(CancellationError())
+                        result = .failure(OIDCError.cancelled)
                     } else {
                         result = .failure(NativeAuthError.unavailable)
                     }
@@ -57,7 +111,7 @@ final class SystemAuthBrowser: NSObject, NativeAuthBrowser, ASWebAuthenticationP
             Task { @MainActor in
                 guard self.attempt == id else { return }
                 self.session?.cancel()
-                self.finish(id, with: .failure(CancellationError()))
+                self.finish(id, with: .failure(OIDCError.cancelled))
             }
         }
     }

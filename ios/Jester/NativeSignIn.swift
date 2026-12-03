@@ -1,9 +1,24 @@
 import Foundation
 import Security
+import SharedOIDC
+
+enum NativeAuthError: LocalizedError {
+    case configuration, invalidCallback, invalidIdentity, invalidResponse, unavailable
+    case storage(OSStatus)
+
+    var errorDescription: String? {
+        switch self {
+        case .configuration: "This build is missing its Jester sign-in configuration."
+        case .invalidCallback, .invalidIdentity: "Jester could not verify your sign-in. Try again."
+        case .invalidResponse, .unavailable: "Jester could not reach sign-in or received an unexpected response. Try again."
+        case .storage: "Jester could not access its saved sign-in on this device. Try again."
+        }
+    }
+}
 
 protocol NativeCredentialStore: Sendable {
-    func load() throws -> NativeCredentials?
-    func save(_ credentials: NativeCredentials) throws
+    func load() throws -> OIDCCredentials?
+    func save(_ credentials: OIDCCredentials) throws
     func clear() throws
 }
 
@@ -55,7 +70,7 @@ struct KeychainCredentialStore: NativeCredentialStore {
     private func query(group: String?) -> [CFString: Any] {
         var query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
-            kSecAttrService: "xyz.vidur.jester.native-sign-in",
+            kSecAttrService: "xyz.vidur.jester.native-sign-in.v2",
             kSecAttrAccount: account,
             kSecAttrSynchronizable: false
         ]
@@ -71,7 +86,7 @@ struct KeychainCredentialStore: NativeCredentialStore {
         return operation(query(group: nil))
     }
 
-    func load() throws -> NativeCredentials? {
+    func load() throws -> OIDCCredentials? {
         var value: CFTypeRef?
         let status = perform { query in
             var request = query
@@ -81,12 +96,12 @@ struct KeychainCredentialStore: NativeCredentialStore {
         }
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess else { throw NativeAuthError.storage(status) }
-        guard let data = value as? Data, let credentials = try? JSONDecoder().decode(NativeCredentials.self, from: data)
+        guard let data = value as? Data, let credentials = try? JSONDecoder().decode(OIDCCredentials.self, from: data)
         else { throw NativeAuthError.storage(errSecDecode) }
         return credentials
     }
 
-    func save(_ credentials: NativeCredentials) throws {
+    func save(_ credentials: OIDCCredentials) throws {
         let value: [CFString: Any] = [
             kSecValueData: try JSONEncoder().encode(credentials),
             kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
@@ -109,15 +124,26 @@ struct KeychainCredentialStore: NativeCredentialStore {
 /// share stored credentials and a rotating refresh token, so the session
 /// re-reads storage before refreshing and after a rejected refresh.
 actor NativeTokenSession: AccessTokenProviding {
-    private let oauth: NativeOAuth
+    private let oauth: OIDCClient
+    private nonisolated let subject: String
     private let store: any NativeCredentialStore
-    private var credentials: NativeCredentials?
-    private var inFlight: Task<NativeCredentials, Error>?
+    private var credentials: OIDCCredentials?
+    private var inFlight: Task<OIDCCredentials, Error>?
 
-    init(credentials: NativeCredentials, oauth: NativeOAuth, store: any NativeCredentialStore) {
+    init(credentials: OIDCCredentials, oauth: OIDCClient, store: any NativeCredentialStore) {
         self.credentials = credentials
         self.oauth = oauth
         self.store = store
+        subject = credentials.subject
+    }
+
+    static func restore(oauth: OIDCClient, store: any NativeCredentialStore) throws -> NativeTokenSession? {
+        guard let credentials = try store.load() else { return nil }
+        return NativeTokenSession(credentials: credentials, oauth: oauth, store: store)
+    }
+
+    nonisolated func session(configuration: NativeAuthConfiguration) -> JesterSession {
+        JesterSession(origin: configuration.origin, mediaHost: configuration.mediaHost, tokens: self, subject: subject)
     }
 
     func accessToken(replacing rejectedToken: String?) async throws -> String {
@@ -129,34 +155,34 @@ actor NativeTokenSession: AccessTokenProviding {
         return try await token(from: flight)
     }
 
-    private func isUsable(_ credentials: NativeCredentials, rejecting rejectedToken: String?) -> Bool {
-        rejectedToken != credentials.accessToken && credentials.expiresAt.timeIntervalSince(oauth.now()) > 30
+    private func isUsable(_ credentials: OIDCCredentials, rejecting rejectedToken: String?) -> Bool {
+        rejectedToken != credentials.accessToken && credentials.expiresAt.timeIntervalSinceNow > 30
     }
 
     private enum Stored {
         case unchanged
-        case rotated(NativeCredentials)
+        case updated(OIDCCredentials)
         case removed
     }
 
-    /// Compares storage with the refresh token this session holds. Another
-    /// process may have rotated it, signed out, or signed in as someone else.
-    private func stored(comparedWith current: NativeCredentials) -> Stored {
-        let stored: NativeCredentials?
+    /// Compare both tokens because an exchange can update only the access
+    /// token. A different subject means another session owns the stored item.
+    private func stored(comparedWith current: OIDCCredentials) -> Stored {
+        let stored: OIDCCredentials?
         do { stored = try store.load() } catch { return .unchanged }
-        guard let stored else { return .removed }
-        if stored.refreshToken == current.refreshToken { return .unchanged }
-        return stored.subject == current.subject ? .rotated(stored) : .removed
+        guard let stored, stored.subject == current.subject else { return .removed }
+        if stored.refreshToken == current.refreshToken && stored.accessToken == current.accessToken { return .unchanged }
+        return .updated(stored)
     }
 
-    private func token(from flight: Task<NativeCredentials, Error>) async throws -> String {
+    private func token(from flight: Task<OIDCCredentials, Error>) async throws -> String {
         let replacement = try await flight.value
         try Task.checkCancellation()
         guard credentials != nil else { throw JesterError.signedOut }
         return replacement.accessToken
     }
 
-    private func refresh(_ held: NativeCredentials, rejecting rejectedToken: String?) async throws -> NativeCredentials {
+    private func refresh(_ held: OIDCCredentials, rejecting rejectedToken: String?) async throws -> OIDCCredentials {
         defer { inFlight = nil }
         var current = held
         switch stored(comparedWith: held) {
@@ -165,41 +191,52 @@ actor NativeTokenSession: AccessTokenProviding {
             // Another process signed out. Its storage is not this session's to clear.
             credentials = nil
             throw JesterError.signedOut
-        case .rotated(let newer):
+        case .updated(let newer):
             credentials = newer
             if isUsable(newer, rejecting: rejectedToken) { return newer }
             current = newer
         }
 
-        let replacement: NativeCredentials
+        let replacement: OIDCCredentials
         do {
             replacement = try await oauth.refresh(current)
-        } catch JesterError.signedOut {
+        } catch OIDCError.invalidGrant {
             // The other process can rotate the token between the read above and
             // this exchange. Adopt its credentials instead of signing out.
-            if credentials != nil, case .rotated(let newer) = stored(comparedWith: current) {
-                credentials = newer
-                return newer
-            }
             if credentials != nil {
+                switch stored(comparedWith: current) {
+                case .updated(let newer):
+                    credentials = newer
+                    return newer
+                case .unchanged:
+                    // The expiration handler also clears storage and reports any failure.
+                    try? store.clear()
+                case .removed:
+                    break
+                }
                 credentials = nil
-                // The expiration handler also clears storage and reports any failure.
-                try? store.clear()
             }
             throw JesterError.signedOut
+        } catch let error as OIDCError {
+            throw error.jesterError
         }
 
         // Allow an exchange already sent at logout to return so a rotated
         // token can be revoked. An inactive session can never write Keychain.
         guard credentials != nil else {
-            await oauth.revoke(replacement.refreshToken)
+            await revoke(replacement.refreshToken)
+            throw JesterError.signedOut
+        }
+        if case .removed = stored(comparedWith: current) {
+            credentials = nil
+            await revoke(replacement.refreshToken)
             throw JesterError.signedOut
         }
         do {
             try store.save(replacement)
         } catch {
             credentials = nil
-            await oauth.revoke(replacement.refreshToken)
+            await revoke(replacement.refreshToken)
             throw JesterError.signedOut
         }
         credentials = replacement
@@ -207,75 +244,34 @@ actor NativeTokenSession: AccessTokenProviding {
     }
 
     func signOut() async throws {
-        let token = credentials?.refreshToken
+        var token = credentials?.refreshToken
         credentials = nil
         do {
+            if let stored = try? store.load() {
+                guard stored.subject == subject else { return }
+                token = stored.refreshToken ?? token
+            }
             try store.clear()
         } catch {
-            if let token { await oauth.revoke(token) }
+            await revoke(token)
             throw error
         }
-        if let token { await oauth.revoke(token) }
+        await revoke(token)
+    }
+
+    private func revoke(_ token: String?) async {
+        if let token { try? await oauth.revoke(refreshToken: token) }
     }
 }
 
-@MainActor
-protocol NativeAuthBrowser {
-    func open(_ url: URL, callbackScheme: String) async throws -> URL
-}
-
-@MainActor
-final class OAuthNativeSignIn: NativeSignIn {
-    private let oauth: NativeOAuth?
-    private let store: any NativeCredentialStore
-    private let browser: any NativeAuthBrowser
-    private var active: NativeTokenSession?
-
-    var isAvailable: Bool { oauth != nil }
-
-    init(configuration: NativeAuthConfiguration, transport: any HTTPTransport,
-         store: any NativeCredentialStore, browser: any NativeAuthBrowser) {
-        oauth = configuration.publicClientID.map {
-            NativeOAuth(configuration: configuration, clientID: $0, transport: transport)
+extension OIDCError {
+    var jesterError: any Error {
+        switch self {
+        case .cancelled: CancellationError()
+        case .invalidConfiguration: NativeAuthError.configuration
+        case .invalidCallback: NativeAuthError.invalidCallback
+        case .invalidIdentity: NativeAuthError.invalidIdentity
+        default: NativeAuthError.unavailable
         }
-        self.store = store
-        self.browser = browser
-    }
-
-    func restore() async throws -> JesterSession? {
-        guard let oauth, let credentials = try store.load() else { return nil }
-        return activate(credentials, oauth: oauth)
-    }
-
-    func signIn() async throws -> JesterSession {
-        guard let oauth, let scheme = oauth.configuration.callback.scheme else { throw NativeAuthError.configuration }
-        let authorization = try oauth.authorization()
-        let callback = try await browser.open(authorization.url, callbackScheme: scheme)
-        try Task.checkCancellation()
-        let credentials = try await oauth.exchange(callback, authorization: authorization)
-        do {
-            try Task.checkCancellation()
-            try store.save(credentials)
-        } catch {
-            await oauth.revoke(credentials.refreshToken)
-            throw error
-        }
-        return activate(credentials, oauth: oauth)
-    }
-
-    func signOut() async throws {
-        if let active {
-            self.active = nil
-            try await active.signOut()
-        } else {
-            try store.clear()
-        }
-    }
-
-    private func activate(_ credentials: NativeCredentials, oauth: NativeOAuth) -> JesterSession {
-        let tokens = NativeTokenSession(credentials: credentials, oauth: oauth, store: store)
-        active = tokens
-        return JesterSession(origin: oauth.configuration.origin, mediaHost: oauth.configuration.mediaHost,
-                             tokens: tokens, subject: credentials.subject)
     }
 }

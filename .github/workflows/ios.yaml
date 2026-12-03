@@ -18,9 +18,6 @@ on:
 permissions:
   contents: read
 
-env:
-  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -28,32 +25,21 @@ concurrency:
 jobs:
   native:
     name: Native checks
-    runs-on: xcode-27
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+    uses: gpdl49/ios-shared/.github/workflows/ios-checks.yml@227b7946a2d176425eb919fc32f4e697e0208d80
+    with:
+      project: ios/Jester.xcodeproj
+      scheme: Jester
+      runner-profile: hosted
 
-      - name: Show Xcode and SDK versions
-        run: |
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
-          xcrun --sdk iphonesimulator --show-sdk-version
-
-      - name: Test iPhone and iPad simulators
-        run: |
-          xcodebuild test -project ios/Jester.xcodeproj -scheme Jester \
-            -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' \
-            -destination 'platform=iOS Simulator,name=iPad Pro 13-inch (M5),OS=27.2' \
-            -derivedDataPath "$RUNNER_TEMP/JesterSimulator" \
-            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -quiet
-
-      - name: Archive and verify unsigned Release for iOS devices
-        env:
-          IOS_DEVELOPMENT_TEAM: ""
-          IOS_OIDC_CLIENT_ID: ""
-        run: |
-          bash ios/release/driver.sh archive verify-unsigned "$RUNNER_TEMP/Jester.xcarchive" "$GITHUB_RUN_NUMBER" |
-            tee -a "$GITHUB_STEP_SUMMARY"
-        shell: bash
+  archive:
+    name: Unsigned release
+    needs: native
+    uses: gpdl49/ios-shared/.github/workflows/ios-release.yml@227b7946a2d176425eb919fc32f4e697e0208d80
+    with:
+      project: ios/Jester.xcodeproj
+      scheme: Jester
+      runner-profile: hosted
+      mode: verify-unsigned
+      release-driver: ios/release/driver.sh
+      bundle-id: xyz.vidur.jester
+      build-number: ${{ format('{0}', github.run_number) }}

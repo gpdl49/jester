@@ -15,6 +15,11 @@ and [Apple setup reference](https://github.com/gpdl49/wardrobe/blob/8c30488/docs
 Jester uses the `xcode-27` runner with the iOS 27.2 SDK, targets iOS and iPadOS
 17.0, and uses its checked-in Xcode project.
 
+The **iOS** and **iOS TestFlight** workflows pin the shared simulator tests
+and unsigned archive verification to a reviewed revision. GitHub displays
+the simulator job as **Native checks / Test iOS**. Jester's main ruleset
+requires the web **check** job.
+
 ## Verify the release
 
 After the workflow lands on `main`, open **Actions → iOS TestFlight → Run
@@ -100,7 +105,8 @@ the upload switch.
 
 ## Configure GitHub for upload
 
-The `ios-testflight` GitHub environment restricts deployments to `main` and
+The upload workflow requires a protected `main` ref. The `ios-testflight`
+GitHub environment restricts deployments to `main` and
 holds the upload credentials. It has no required reviewers: the manual
 dispatch in **upload** mode and the repository upload switch gate each
 upload. Use a
@@ -150,6 +156,9 @@ environment and leave the repository upload switch unset until authorized.
 ## Physical-device acceptance
 
 Install the processed TestFlight build on a physical iPhone and iPad.
+After upgrading to SharedOIDC, sign in again in the Jester app before
+opening the share extension. Both targets use a new Keychain record in the
+existing shared access group.
 Include an iOS or iPadOS 17 device if available. Verify the icon, version
 and build, then exercise sign-in and `GET /api/me` as a member and admin, a
 clear denial for an account without a role, session restore, token refresh

@@ -19,54 +19,45 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
 
 jobs:
-  native:
-    name: Native release checks
+  preflight:
+    name: Check release request
     if: github.repository == 'gpdl49/jester' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    runs-on: xcode-27
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
     steps:
       - name: Check upload is enabled
-        if: inputs.mode == 'upload' && vars.IOS_TESTFLIGHT_UPLOAD_ENABLED != 'true'
+        if: inputs.mode == 'upload' && (vars.IOS_TESTFLIGHT_UPLOAD_ENABLED != 'true' || !github.ref_protected)
         run: |
-          echo "::error::TestFlight uploads are disabled. See docs/ios/setup.md."
+          echo "::error::TestFlight uploads require protected main and the upload switch. See docs/ios/setup.md."
           exit 1
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+  native:
+    name: Native checks
+    needs: preflight
+    uses: gpdl49/ios-shared/.github/workflows/ios-checks.yml@227b7946a2d176425eb919fc32f4e697e0208d80
+    with:
+      project: ios/Jester.xcodeproj
+      scheme: Jester
+      runner-profile: hosted
 
-      - name: Show Xcode and SDK versions
-        run: |
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
-          xcrun --sdk iphonesimulator --show-sdk-version
-
-      - name: Test archive verification
-        if: inputs.mode == 'upload'
-        run: python3 ios/release/test-verify-archive.py
-
-      - name: Test iPhone and iPad simulators
-        run: |
-          xcodebuild test -project ios/Jester.xcodeproj -scheme Jester \
-            -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' \
-            -destination 'platform=iOS Simulator,name=iPad Pro 13-inch (M5),OS=27.2' \
-            -derivedDataPath "$RUNNER_TEMP/JesterSimulator" \
-            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -quiet
-
-      - name: Verify unsigned Release archive
-        if: inputs.mode == 'verify'
-        env:
-          IOS_DEVELOPMENT_TEAM: ""
-          IOS_OIDC_CLIENT_ID: ""
-        run: |
-          bash ios/release/driver.sh archive verify-unsigned "$RUNNER_TEMP/Jester.xcarchive" "$GITHUB_RUN_NUMBER" |
-            tee -a "$GITHUB_STEP_SUMMARY"
-        shell: bash
+  archive:
+    name: Unsigned release
+    needs: native
+    if: inputs.mode == 'verify'
+    uses: gpdl49/ios-shared/.github/workflows/ios-release.yml@227b7946a2d176425eb919fc32f4e697e0208d80
+    with:
+      project: ios/Jester.xcodeproj
+      scheme: Jester
+      runner-profile: hosted
+      mode: verify-unsigned
+      release-driver: ios/release/driver.sh
+      bundle-id: xyz.vidur.jester
+      build-number: ${{ format('{0}', github.run_number) }}
 
   upload:
     name: Upload to internal TestFlight
     needs: native
-    if: github.repository == 'gpdl49/jester' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'upload' && vars.IOS_TESTFLIGHT_UPLOAD_ENABLED == 'true'
+    if: github.ref_protected && github.repository == 'gpdl49/jester' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'upload' && vars.IOS_TESTFLIGHT_UPLOAD_ENABLED == 'true'
     environment: ios-testflight
     runs-on: xcode-27
     timeout-minutes: 30
@@ -80,6 +71,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Test archive verification
+        run: python3 ios/release/test-verify-archive.py
 
       - name: Write App Store Connect key
         env:

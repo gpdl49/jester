@@ -1,12 +1,6 @@
 import Foundation
 import UIKit
 
-/// Restore-only browser: the extension never starts interactive sign-in.
-@MainActor
-private struct UnavailableAuthBrowser: NativeAuthBrowser {
-    func open(_ url: URL, callbackScheme: String) async throws -> URL { throw NativeAuthError.unavailable }
-}
-
 @MainActor
 @Observable
 final class ShareModel {
@@ -87,19 +81,17 @@ final class ShareModel {
 
     private func restoreSession() async {
         let configuration = NativeAuthConfiguration()
-        guard configuration.publicClientID != nil else {
+        guard let oauth = configuration.oidcClient(transport: transport) else {
             phase = .notConfigured
             return
         }
-        let signIn = OAuthNativeSignIn(configuration: configuration, transport: transport,
-                                       store: KeychainCredentialStore(configuration: configuration),
-                                       browser: UnavailableAuthBrowser())
+        let store = KeychainCredentialStore(configuration: configuration)
         do {
-            guard let session = try await signIn.restore() else {
+            guard let tokens = try NativeTokenSession.restore(oauth: oauth, store: store) else {
                 phase = .signedOut
                 return
             }
-            let api = JesterAPI(session: session, transport: transport) { [weak self] in
+            let api = JesterAPI(session: tokens.session(configuration: configuration), transport: transport) { [weak self] in
                 // Leave stored credentials to the app; it owns sign-out.
                 await self?.expire()
             }
