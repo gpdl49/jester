@@ -14,6 +14,21 @@ struct Viewer: Decodable, Sendable {
     let isAdmin: Bool
 }
 
+struct Upload: Decodable, Equatable, Sendable {
+    let id: String
+    let contentType: String
+    let size: Int
+    let status: String
+    let memeId: String?
+    let error: String?
+}
+
+struct UploadCreated: Decodable, Sendable {
+    let upload: Upload
+    let uploadUrl: String
+    let uploadHeaders: [String: String]
+}
+
 enum PostStatus: String, Codable, Sendable {
     case draft, queued, publishing, published, failed, cancelled
 }

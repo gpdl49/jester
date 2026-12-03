@@ -30,7 +30,11 @@ python3 ios/release/test-verify-archive.py
 
 The archive check verifies the SDK, bundle ID and display name, deployment
 target, device families, version and build number, and the client ID: empty
-for verification, the configured value for upload. It also requires the
+for verification, the configured value for upload. It checks the same fields
+in the embedded `JesterShare.appex`, which must be the only extension, along
+with its share-services extension point and its rule of at most ten images.
+In upload mode it also checks both signatures' application identifiers and
+shared Keychain group. It also requires the
 `AppIcon` compiled into `Assets.car` as an opaque 1024-pixel rendition for
 iPhone and iPad, and `ITSAppUsesNonExemptEncryption` set to Boolean `false`.
 The Actions summary records the archived version and build number.
@@ -64,11 +68,29 @@ the upload switch.
    [export compliance guidance](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance/)
    before adding encryption to the app or its dependencies.
 4. **App registration.** Confirm the intended Apple Developer team. Register
-   explicit App ID `xyz.vidur.jester` in Certificates, Identifiers & Profiles.
+   explicit App IDs `xyz.vidur.jester` and `xyz.vidur.jester.share` (the
+   share extension) in Certificates, Identifiers & Profiles. Both use the
+   Keychain access group `<team ID>.xyz.vidur.jester.shared` from
+   `ios/Jester/Jester.entitlements` and
+   `ios/JesterShare/JesterShare.entitlements`. Automatic cloud signing can
+   create both App IDs and their profiles. Keychain sharing needs no
+   separate registration.
    Create a separate iOS app record in App Store Connect with that bundle ID,
    an available App Store name, and SKU `jester-ios`. Confirm account
    agreements and app access. The Home Screen name remains **Jester**.
-5. **Internal testers.** Create an internal-only TestFlight group, add the
+5. **Signed entitlements.** Upload mode signs the archive with the team,
+   using automatic signing, the App Store Connect key and
+   `-allowProvisioningUpdates`, so both targets' entitlements carry
+   `<team ID>.xyz.vidur.jester.shared` into the export. An unsigned
+   archive carries no entitlements, so the app would keep its session in
+   its own group and the share extension would always ask the user to sign
+   in. The archive check fails a distribution archive unless the app and
+   the appex are signed with `<team ID>.xyz.vidur.jester` and
+   `<team ID>.xyz.vidur.jester.share` and exactly that Keychain group.
+   Signing the archive may create an Apple Development certificate and
+   development profiles for both App IDs as well as the distribution
+   resources created at export.
+6. **Internal testers.** Create an internal-only TestFlight group, add the
    intended App Store Connect users and decide whether to distribute builds
    automatically to that group after processing. Automatic group
    distribution is independent of the manually triggered CI upload.
@@ -93,11 +115,12 @@ credential storage.
 | `ios-testflight` | Variable | `IOS_OIDC_CLIENT_ID` | Public client ID from the provisioned `jester-ios` app |
 | Repository Actions | Variable | `IOS_TESTFLIGHT_UPLOAD_ENABLED` | Set to `true` only after the prerequisites are complete |
 
-The archive passes the team and public client ID into Xcode. Export uses
-automatic cloud signing and `-allowProvisioningUpdates`, which can create or
-update Apple signing resources. The export step writes the private key under
-`RUNNER_TEMP` with mode 0600 and removes it on exit. An always-run cleanup
-step removes the file again if needed. Keep the credentials in this
+The archive passes the team and public client ID into Xcode. The archive
+and export both use automatic signing with the key and
+`-allowProvisioningUpdates`, which can create or update Apple signing
+resources. A step before the archive writes the private key under
+`RUNNER_TEMP` with mode 0600. The export step removes it on exit, and an
+always-run cleanup step removes it again if an earlier step fails. Keep the credentials in this
 environment and leave the repository upload switch unset until authorized.
 
 ## Dispatch the first internal build
@@ -129,3 +152,26 @@ and rotation, and sign-out with no restored session on relaunch. Verify
 protected thumbnails follow the signed redirect to the allowed HTTPS bucket
 without sending app credentials to it. Check the scheduling workspace and
 editor on both device families.
+
+### Share extension
+
+Sign in to Jester first. On each device, check these share flows:
+
+1. **Photos.** Share one screenshot, then a mix of up to ten images that
+   includes HEIC photos and an animated GIF. **Jester** appears in the share
+   sheet and is absent for more than ten items or for non-image items.
+   Previews show the auto-crop. The GIF stays uncropped. **Keep original**
+   restores the full image. **Upload to Jester** reports each image as
+   uploaded, and the imports appear in Jester's inbox with the expected
+   framing. HEIC uploads arrive as JPEG.
+2. **Safari.** Touch and hold an image, choose **Share** and upload it.
+   Repeat with a meme that has a white caption band, and confirm that the
+   caption is kept.
+3. **Instagram.** Its share button usually shares a link, which Jester does
+   not accept. Take a screenshot of a post and share it from the screenshot
+   preview. The status bar, app header and tab bar are cropped. The post
+   image and any caption text crossing those bars are kept.
+4. **Session.** Share after the access token has expired, then open the app.
+   Both stay signed in. Sign out in the app and share again. The extension
+   shows **Open Jester and sign in**. **Cancel** closes the sheet without
+   uploading.

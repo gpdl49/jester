@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -13,6 +14,22 @@ ICON = {"CFBundlePrimaryIcon": {"CFBundleIconName": "AppIcon"}}
 FAKE_XCRUN = """#!/bin/sh
 [ "$1" = assetutil ] && [ "$2" = --info ] && cat "$3"
 """
+# Stands in for `codesign -d --entitlements - --xml BUNDLE` by printing a
+# fixture; a bundle without one is unsigned.
+FAKE_CODESIGN = """#!/bin/sh
+[ "$1" = -d ] && [ "$5" != "" ] && [ -f "$5/entitlements.plist" ] && cat "$5/entitlements.plist"
+"""
+TEAM = "ABCDE12345"
+
+
+def entitlements(identifier, groups=(f"{TEAM}.xyz.vidur.jester.shared",)):
+    return plistlib.dumps(
+        {
+            "application-identifier": f"{TEAM}.{identifier}",
+            "com.apple.developer.team-identifier": TEAM,
+            "keychain-access-groups": list(groups),
+        }
+    )
 
 
 def icon_rendition(**overrides):
@@ -36,6 +53,8 @@ class VerifyArchiveTests(unittest.TestCase):
         self.bin.mkdir()
         (self.bin / "xcrun").write_text(FAKE_XCRUN)
         (self.bin / "xcrun").chmod(0o755)
+        (self.bin / "codesign").write_text(FAKE_CODESIGN)
+        (self.bin / "codesign").chmod(0o755)
         self.catalog = json.dumps(
             [
                 {"AssetStorageVersion": "fixture"},
@@ -57,8 +76,30 @@ class VerifyArchiveTests(unittest.TestCase):
             "CFBundleIcons~ipad": ICON,
         }
 
-    def verify(self, client_id=""):
+        self.appex = self.app / "PlugIns/JesterShare.appex"
+        self.appex.mkdir(parents=True)
+        self.extension_info = {
+            "DTSDKName": "iphoneos27.2",
+            "CFBundleIdentifier": "xyz.vidur.jester.share",
+            "CFBundleShortVersionString": "0.1.0",
+            "CFBundleVersion": "42",
+            "MinimumOSVersion": "17.0",
+            "UIDeviceFamily": [1, 2],
+            "JesterOIDCClientID": "",
+            "NSExtension": {
+                "NSExtensionPointIdentifier": "com.apple.share-services",
+                "NSExtensionAttributes": {
+                    "NSExtensionActivationRule": {
+                        "NSExtensionActivationSupportsImageWithMaxCount": 10
+                    }
+                },
+            },
+        }
+
+    def verify(self, client_id="", team=""):
         (self.app / "Info.plist").write_bytes(plistlib.dumps(self.info))
+        if self.appex.exists():
+            (self.appex / "Info.plist").write_bytes(plistlib.dumps(self.extension_info))
         catalog = self.app / "Assets.car"
         catalog.unlink(missing_ok=True)
         if self.catalog is not None:
@@ -70,6 +111,7 @@ class VerifyArchiveTests(unittest.TestCase):
             env={
                 **os.environ,
                 "IOS_OIDC_CLIENT_ID": client_id,
+                "IOS_DEVELOPMENT_TEAM": team,
                 "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             },
             check=False,
@@ -102,6 +144,49 @@ class VerifyArchiveTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(key, result.stderr)
                 self.assertNotIn(str(bad_value), result.stderr)
+
+    def test_share_extension_metadata_must_match_the_app(self):
+        rule = {"NSExtensionActivationSupportsImageWithMaxCount": 10}
+        for key, bad_value in {
+            "DTSDKName": "iphoneos26.0",
+            "CFBundleIdentifier": "xyz.vidur.other.share",
+            "CFBundleShortVersionString": "0.0.1",
+            "CFBundleVersion": "41",
+            "MinimumOSVersion": "26.0",
+            "UIDeviceFamily": [1],
+            "JesterOIDCClientID": "fixture-client",
+            "NSExtension": {
+                "NSExtensionPointIdentifier": "com.apple.ui-services",
+                "NSExtensionAttributes": {"NSExtensionActivationRule": rule},
+            },
+        }.items():
+            with self.subTest(key=key):
+                original = self.extension_info[key]
+                self.extension_info[key] = bad_value
+                result = self.verify()
+                self.extension_info[key] = original
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"JesterShare {key}", result.stderr)
+
+        for bad_rule in ({**rule, "NSExtensionActivationSupportsWebURLWithMaxCount": 1}, {}):
+            with self.subTest(rule=bad_rule):
+                self.extension_info["NSExtension"]["NSExtensionAttributes"]["NSExtensionActivationRule"] = bad_rule
+                result = self.verify()
+                self.extension_info["NSExtension"]["NSExtensionAttributes"]["NSExtensionActivationRule"] = rule
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("NSExtensionActivationRule", result.stderr)
+
+    def test_archive_embeds_only_the_share_extension(self):
+        (self.app / "PlugIns/Other.appex").mkdir()
+        result = self.verify()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("JesterShare.appex", result.stderr)
+
+        (self.app / "PlugIns/Other.appex").rmdir()
+        shutil.rmtree(self.appex)
+        result = self.verify()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("JesterShare.appex", result.stderr)
 
     def test_export_compliance_must_be_boolean_false(self):
         for bad_value in ("NO", 0, None):
@@ -148,8 +233,59 @@ class VerifyArchiveTests(unittest.TestCase):
 
         self.info["JesterOIDCClientID"] = client_id
         result = self.verify(client_id)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("JesterShare JesterOIDCClientID", result.stderr)
+        self.assertNotIn(client_id, result.stderr)
+
+        self.extension_info["JesterOIDCClientID"] = client_id
+        result = self.verify(client_id)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(client_id, result.stdout)
+
+    def sign(self, app=None, appex=None):
+        (self.app / "entitlements.plist").write_bytes(app or entitlements("xyz.vidur.jester"))
+        (self.appex / "entitlements.plist").write_bytes(
+            appex or entitlements("xyz.vidur.jester.share")
+        )
+
+    def test_distribution_archive_shares_the_keychain_group(self):
+        self.sign()
+        result = self.verify(team=TEAM)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Verified team-signed Jester 0.1.0 (42)", result.stdout)
+
+    def test_distribution_archive_must_be_signed(self):
+        result = self.verify(team=TEAM)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Jester.app is not signed", result.stderr)
+
+        (self.app / "entitlements.plist").write_bytes(entitlements("xyz.vidur.jester"))
+        result = self.verify(team=TEAM)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("JesterShare.appex is not signed", result.stderr)
+
+    def test_distribution_entitlements_must_match_each_bundle(self):
+        cases = {
+            "app identifier": (entitlements("xyz.vidur.other"), None, "Jester.app application-identifier"),
+            "extension identifier": (None, entitlements("xyz.vidur.jester"), "JesterShare.appex application-identifier"),
+            "missing group": (entitlements("xyz.vidur.jester", ()), None, "Jester.app keychain-access-groups"),
+            "unexpanded prefix": (
+                None,
+                entitlements("xyz.vidur.jester.share", ("$(AppIdentifierPrefix)xyz.vidur.jester.shared",)),
+                "JesterShare.appex keychain-access-groups",
+            ),
+            "extra group": (
+                entitlements("xyz.vidur.jester", (f"{TEAM}.xyz.vidur.jester.shared", f"{TEAM}.other")),
+                None,
+                "Jester.app keychain-access-groups",
+            ),
+        }
+        for name, (app, appex, message) in cases.items():
+            with self.subTest(name):
+                self.sign(app, appex)
+                result = self.verify(team=TEAM)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
 
 
 if __name__ == "__main__":

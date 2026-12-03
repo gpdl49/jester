@@ -328,12 +328,24 @@ final class NativeAuthTests: XCTestCase {
             throw XCTSkip("This simulator build has no Keychain entitlement")
         }
         defer { try? store.clear() }
+        // Entitled builds use the explicit group shared with the share extension.
+        XCTAssertTrue(store.accessGroup?.hasSuffix("xyz.vidur.jester.shared") == true)
         XCTAssertEqual(try store.load()?.accessToken, "first")
         try store.save(NativeCredentials(accessToken: "second", refreshToken: "refresh-1",
                                          expiresAt: .distantFuture, subject: "fixture"))
         XCTAssertEqual(try store.load()?.refreshToken, "refresh-1")
         try store.clear()
         XCTAssertNil(try store.load())
+    }
+
+    func testSharedAccessGroupUsesTheTeamPrefix() {
+        XCTAssertEqual(KeychainCredentialStore.sharedGroup(from: "ABCDE12345.xyz.vidur.jester.shared"),
+                       "ABCDE12345.xyz.vidur.jester.shared")
+        XCTAssertEqual(KeychainCredentialStore.sharedGroup(from: "ABCDE12345.xyz.vidur.jester"),
+                       "ABCDE12345.xyz.vidur.jester.shared")
+        XCTAssertEqual(KeychainCredentialStore.sharedGroup(from: "xyz.vidur.jester.shared"), "xyz.vidur.jester.shared")
+        XCTAssertNil(KeychainCredentialStore.sharedGroup(from: "com.apple.token"))
+        XCTAssertEqual(KeychainCredentialStore(account: "fixture", accessGroup: nil).accessGroup, nil)
     }
 
     func testRestoreSingleFlightRotationAndLogout() async throws {
@@ -436,6 +448,75 @@ final class NativeAuthTests: XCTestCase {
         XCTAssertNil(store.load())
         let requests = await fixture.requests.filter { $0.url?.path == "/api/me" }
         XCTAssertEqual(requests.count, 1)
+    }
+
+    private func rotated(_ access: String, _ refresh: String, expiresAt: Date = .distantFuture,
+                         subject: String = "oidc-user") -> NativeCredentials {
+        NativeCredentials(accessToken: access, refreshToken: refresh, expiresAt: expiresAt, subject: subject)
+    }
+
+    func testSessionAdoptsCredentialsAnotherProcessRotated() async throws {
+        let fixture = OAuthFixture()
+        let store = TestCredentialStore()
+        let session = try await adapter(fixture, store: store).signIn()
+        // The share extension refreshed and stored a new pair.
+        store.save(rotated("other-access", "refresh-other"))
+        let token = try await session.tokens.accessToken(replacing: "original-access")
+        XCTAssertEqual(token, "other-access")
+        let refreshes = await fixture.refreshes
+        XCTAssertEqual(refreshes, 0)
+        XCTAssertEqual(store.load()?.refreshToken, "refresh-other")
+    }
+
+    func testExpiredStoredRotationRefreshesWithTheStoredToken() async throws {
+        let fixture = OAuthFixture()
+        let store = TestCredentialStore()
+        var configuration = NativeAuthConfiguration()
+        configuration.publicClientID = OAuthFixture.clientID
+        let oauth = NativeOAuth(configuration: configuration, clientID: OAuthFixture.clientID, transport: fixture)
+        store.save(rotated("stored-access", "refresh-0", expiresAt: .distantPast))
+        let tokens = NativeTokenSession(credentials: rotated("stale-access", "refresh-stale", expiresAt: .distantPast),
+                                        oauth: oauth, store: store)
+        let token = try await tokens.accessToken(replacing: nil)
+        XCTAssertEqual(token, "new-access-1")
+        XCTAssertEqual(store.load()?.refreshToken, "refresh-1")
+    }
+
+    func testRejectedRefreshAdoptsAConcurrentRotation() async throws {
+        let fixture = OAuthFixture()
+        let store = TestCredentialStore()
+        let session = try await adapter(fixture, store: store).signIn()
+        let started = expectation(description: "refresh awaiting response")
+        await fixture.configure(rejectRefresh: true, pauseRefresh: started)
+        let refresh = Task { try await session.tokens.accessToken(replacing: "original-access") }
+        await fulfillment(of: [started], timeout: 5)
+        // The other process wins the rotation, so this exchange gets invalid_grant.
+        store.save(rotated("other-access", "refresh-other"))
+        await fixture.resumeRefresh()
+        let token = try await refresh.value
+        XCTAssertEqual(token, "other-access")
+        XCTAssertEqual(store.load()?.refreshToken, "refresh-other")
+        let revoked = await fixture.revoked
+        XCTAssertTrue(revoked.isEmpty)
+        let next = try await session.tokens.accessToken(replacing: nil)
+        XCTAssertEqual(next, "other-access")
+    }
+
+    func testSignOutElsewhereEndsTheSessionWithoutRefreshing() async throws {
+        for replacement in [nil, rotated("someone-else", "refresh-else", subject: "other-user")] {
+            let fixture = OAuthFixture()
+            let store = TestCredentialStore()
+            let session = try await adapter(fixture, store: store).signIn()
+            store.clear()
+            if let replacement { store.save(replacement) }
+            do {
+                _ = try await session.tokens.accessToken(replacing: "original-access")
+                XCTFail("Session outlived sign-out in another process")
+            } catch JesterError.signedOut {}
+            let refreshes = await fixture.refreshes
+            XCTAssertEqual(refreshes, 0)
+            XCTAssertEqual(store.load()?.refreshToken, replacement?.refreshToken)
+        }
     }
 
     func testMediaRefreshesBearerAndUsesFreshBucketRequest() async throws {

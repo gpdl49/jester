@@ -5,6 +5,7 @@ enum JesterError: LocalizedError, Equatable {
     case rejected(status: Int, code: String?, message: String)
     case invalidResponse
     case mediaUnavailable
+    case uploadFailed
     case postChanged
     case queueChanged
     case pastSchedule
@@ -15,6 +16,7 @@ enum JesterError: LocalizedError, Equatable {
         case .rejected(_, _, let message): message
         case .invalidResponse: "Jester returned an unexpected response."
         case .mediaUnavailable: "This image is unavailable. Try loading it again."
+        case .uploadFailed: "The image could not be uploaded. Try again."
         case .postChanged: "This post changed on the server. Review the latest version before saving."
         case .queueChanged: "The queue changed on the server. Review the refreshed order and try again."
         case .pastSchedule: "Choose a date and time in the future."
@@ -49,14 +51,15 @@ final class RedirectBlocker: NSObject, URLSessionTaskDelegate {
 final class URLSessionTransport: HTTPTransport {
     private let session: URLSession
 
-    init() {
+    /// Uploads need a longer resource timeout than API calls.
+    init(resourceTimeout: TimeInterval = 30) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 20
-        configuration.timeoutIntervalForResource = 30
+        configuration.timeoutIntervalForResource = resourceTimeout
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = URLSession(configuration: configuration, delegate: RedirectBlocker(), delegateQueue: nil)
     }
@@ -177,6 +180,38 @@ struct JesterAPI: Sendable {
             throw JesterError.mediaUnavailable
         }
         throw JesterError.mediaUnavailable
+    }
+
+    /// Direct upload: create a staging upload, PUT the bytes to the presigned
+    /// storage URL, then ask Jester to import it.
+    func upload(data: Data, contentType: String) async throws -> Upload {
+        struct Body: Encodable {
+            let contentType: String
+            let size: Int
+        }
+        let created: UploadCreated = try await write("/api/uploads", method: "POST",
+                                                     body: Body(contentType: contentType, size: data.count))
+        guard UUID(uuidString: created.upload.id) != nil, let destination = URL(string: created.uploadUrl),
+              Self.isSecure(destination), destination.host == session.mediaHost, destination.fragment == nil,
+              destination.port == nil || destination.port == 443,
+              created.uploadHeaders.keys.allSatisfy({ !["authorization", "cookie", "host"].contains($0.lowercased()) })
+        else { throw JesterError.invalidResponse }
+
+        // The storage request carries the signed URL and signed headers only:
+        // no bearer token and no cookies. Content-Type is part of the signature.
+        var put = URLRequest(url: destination, cachePolicy: .reloadIgnoringLocalCacheData)
+        put.httpMethod = "PUT"
+        put.httpShouldHandleCookies = false
+        for (name, value) in created.uploadHeaders { put.setValue(value, forHTTPHeaderField: name) }
+        put.httpBody = data
+        try Task.checkCancellation()
+        let (_, storage) = try await transport.send(put)
+        guard (200..<300).contains(storage.statusCode) else { throw JesterError.uploadFailed }
+
+        try Task.checkCancellation()
+        let completed: Upload = try decode(await request("/api/uploads/\(created.upload.id)/complete", method: "POST"))
+        guard completed.id == created.upload.id else { throw JesterError.invalidResponse }
+        return completed
     }
 
     private static func isSecure(_ url: URL) -> Bool {
