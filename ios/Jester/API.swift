@@ -55,6 +55,8 @@ final class URLSessionTransport: HTTPTransport {
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 20
+        configuration.timeoutIntervalForResource = 30
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = URLSession(configuration: configuration, delegate: RedirectBlocker(), delegateQueue: nil)
     }
@@ -74,7 +76,13 @@ struct JesterAPI: Sendable {
     var onExpiration: @Sendable () async -> Void = {}
 
     func me() async throws -> Viewer {
-        try await get("/api/me")
+        let viewer: Viewer = try await get("/api/me")
+        guard let subject = session.subject else { return viewer }
+        guard viewer.sub == subject, !viewer.id.isEmpty else { throw JesterError.invalidResponse }
+        guard viewer.groups.contains("jester") else {
+            throw JesterError.rejected(status: 403, code: "forbidden", message: "Your account does not have access to Jester.")
+        }
+        return viewer
     }
 
     func approvedMemes(cursor: String? = nil, search: String = "") async throws -> Page<Meme> {
@@ -157,7 +165,8 @@ struct JesterAPI: Sendable {
                 else { throw JesterError.mediaUnavailable }
                 // A fresh request carries the signed URL only. Cookie storage,
                 // credential storage and implicit redirect following are disabled.
-                let request = URLRequest(url: destination, cachePolicy: .reloadIgnoringLocalCacheData)
+                var request = URLRequest(url: destination, cachePolicy: .reloadIgnoringLocalCacheData)
+                request.httpShouldHandleCookies = false
                 let (image, storage) = try await transport.send(request)
                 if (200..<300).contains(storage.statusCode),
                    storage.mimeType?.hasPrefix("image/") == true, !image.isEmpty { return image }
@@ -218,6 +227,7 @@ struct JesterAPI: Sendable {
         guard let target = url.url else { throw JesterError.invalidResponse }
         var request = URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = method
+        request.httpShouldHandleCookies = false
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
