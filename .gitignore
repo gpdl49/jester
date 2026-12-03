@@ -22,3 +22,6 @@ npm-debug.log*
 
 # prisma generate (see prisma/schema.prisma)
 /lib/generated/
+
+# Firefox extension package
+*.xpi

@@ -1,0 +1,28 @@
+{
+	"manifest_version": 3,
+	"name": "Save to Jester",
+	"version": "0.1.0",
+	"description": "Save images from any page to Jester, whole or split into separate memes.",
+	"icons": {
+		"48": "icons/icon-48.png",
+		"96": "icons/icon-96.png"
+	},
+	"browser_specific_settings": {
+		"gecko": {
+			"id": "save-to-jester@vidur.xyz",
+			"strict_min_version": "128.0",
+			"data_collection_permissions": {
+				"required": ["none"]
+			}
+		}
+	},
+	"permissions": ["menus", "notifications", "scripting", "storage"],
+	"host_permissions": ["<all_urls>"],
+	"background": {
+		"scripts": ["background.js"],
+		"type": "module"
+	},
+	"options_ui": {
+		"page": "options.html"
+	}
+}
