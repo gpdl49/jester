@@ -24,8 +24,7 @@ uses fish syntax.
 
 ```fish
 set release_dir (mktemp -d)
-env -u IOS_DEVELOPMENT_TEAM -u IOS_OIDC_CLIENT_ID bash ios/release/archive.sh "$release_dir/Jester.xcarchive" 42
-python3 ios/release/test-verify-archive.py
+ios/release/driver.sh archive verify-unsigned "$release_dir/Jester.xcarchive" 42
 ```
 
 The archive check verifies the SDK, bundle ID and display name, deployment
@@ -38,6 +37,10 @@ shared Keychain group. It also requires the
 `AppIcon` compiled into `Assets.car` as an opaque 1024-pixel rendition for
 iPhone and iPad, and `ITSAppUsesNonExemptEncryption` set to Boolean `false`.
 The Actions summary records the archived version and build number.
+For a locally exported IPA, unpack it and pass `Payload/Jester.app` to
+`ios/release/driver.sh verify-ipa` with the configured Apple team and public
+OIDC client ID. The driver checks the app and the embedded extension again,
+including their signatures' shared Keychain group.
 
 ## Before enabling the first upload
 
@@ -140,7 +143,9 @@ environment and leave the repository upload switch unset until authorized.
    numbering with the highest build already delivered to App Store Connect.
 4. Confirm the uploaded build finishes processing in App Store Connect and
    reaches the intended internal group. The export is marked for internal
-   testing only.
+   testing only. Before switching to local export with a separate uploader,
+   verify the processed build is marked **Internal** in TestFlight. Record
+   the successful upload and the processing result separately.
 
 ## Physical-device acceptance
 

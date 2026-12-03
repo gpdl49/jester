@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-archive=${1:?Usage: verify-archive.sh ARCHIVE MARKETING_VERSION BUILD_NUMBER}
+app=${1:?Usage: verify-archive.sh APP_PATH MARKETING_VERSION BUILD_NUMBER}
 version=${2:?Supply the expected marketing version}
 build=${3:?Supply the expected build number}
 client_id=${IOS_OIDC_CLIENT_ID:-}
 team=${IOS_DEVELOPMENT_TEAM:-}
-app="$archive/Products/Applications/Jester.app"
 info="$app/Info.plist"
 
 check_field() {

@@ -41,9 +41,6 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           xcrun --sdk iphonesimulator --show-sdk-version
 
-      - name: Test archive verification
-        run: python3 ios/release/test-verify-archive.py
-
       - name: Test iPhone and iPad simulators
         run: |
           xcodebuild test -project ios/Jester.xcodeproj -scheme Jester \
@@ -57,6 +54,6 @@ jobs:
           IOS_DEVELOPMENT_TEAM: ""
           IOS_OIDC_CLIENT_ID: ""
         run: |
-          bash ios/release/archive.sh "$RUNNER_TEMP/Jester.xcarchive" "$GITHUB_RUN_NUMBER" |
+          bash ios/release/driver.sh archive verify-unsigned "$RUNNER_TEMP/Jester.xcarchive" "$GITHUB_RUN_NUMBER" |
             tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash

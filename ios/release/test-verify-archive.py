@@ -9,6 +9,12 @@ import unittest
 
 
 VERIFY = Path(__file__).with_name("verify-archive.sh")
+DRIVER = VERIFY.with_name("driver.sh")
+MARKETING_VERSION = next(
+    line.partition("=")[2].strip()
+    for line in (DRIVER.parent.parent / "Version.xcconfig").read_text().splitlines()
+    if line.startswith("MARKETING_VERSION ")
+)
 ICON = {"CFBundlePrimaryIcon": {"CFBundleIconName": "AppIcon"}}
 # Stands in for `xcrun assetutil --info Assets.car` by printing the file.
 FAKE_XCRUN = """#!/bin/sh
@@ -96,7 +102,7 @@ class VerifyArchiveTests(unittest.TestCase):
             },
         }
 
-    def verify(self, client_id="", team=""):
+    def verify(self, client_id="", team="", ipa=False):
         (self.app / "Info.plist").write_bytes(plistlib.dumps(self.info))
         if self.appex.exists():
             (self.appex / "Info.plist").write_bytes(plistlib.dumps(self.extension_info))
@@ -104,8 +110,12 @@ class VerifyArchiveTests(unittest.TestCase):
         catalog.unlink(missing_ok=True)
         if self.catalog is not None:
             catalog.write_text(self.catalog)
+        command = (
+            [str(DRIVER), "verify-ipa", str(self.app)] if ipa
+            else ["bash", str(VERIFY), str(self.app), "0.1.0", "42"]
+        )
         return subprocess.run(
-            ["bash", str(VERIFY), str(self.archive), "0.1.0", "42"],
+            command,
             capture_output=True,
             text=True,
             env={
@@ -253,6 +263,29 @@ class VerifyArchiveTests(unittest.TestCase):
         result = self.verify(team=TEAM)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Verified team-signed Jester 0.1.0 (42)", result.stdout)
+
+    def test_exported_app_checks_both_entitlements_and_builds(self):
+        client_id = "fixture-client"
+        for info in (self.info, self.extension_info):
+            info["CFBundleShortVersionString"] = MARKETING_VERSION
+            info["JesterOIDCClientID"] = client_id
+        self.sign()
+        result = self.verify(client_id, TEAM, ipa=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        result = self.verify(ipa=True)
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+
+        self.extension_info["CFBundleVersion"] = "41"
+        result = self.verify(client_id, TEAM, ipa=True)
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("JesterShare CFBundleVersion", result.stderr)
+        self.extension_info["CFBundleVersion"] = "42"
+
+        self.sign(appex=entitlements("xyz.vidur.jester.share", ()))
+        result = self.verify(client_id, TEAM, ipa=True)
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("JesterShare.appex keychain-access-groups", result.stderr)
 
     def test_distribution_archive_must_be_signed(self):
         result = self.verify(team=TEAM)

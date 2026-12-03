@@ -42,6 +42,7 @@ jobs:
           xcrun --sdk iphonesimulator --show-sdk-version
 
       - name: Test archive verification
+        if: inputs.mode == 'upload'
         run: python3 ios/release/test-verify-archive.py
 
       - name: Test iPhone and iPad simulators
@@ -58,7 +59,7 @@ jobs:
           IOS_DEVELOPMENT_TEAM: ""
           IOS_OIDC_CLIENT_ID: ""
         run: |
-          bash ios/release/archive.sh "$RUNNER_TEMP/Jester.xcarchive" "$GITHUB_RUN_NUMBER" |
+          bash ios/release/driver.sh archive verify-unsigned "$RUNNER_TEMP/Jester.xcarchive" "$GITHUB_RUN_NUMBER" |
             tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
 
@@ -107,7 +108,7 @@ jobs:
           : "${IOS_OIDC_CLIENT_ID:?Set the ios-testflight environment variable IOS_OIDC_CLIENT_ID}"
           : "${ASC_KEY_ID:?Set the ios-testflight environment secret ASC_KEY_ID}"
           : "${ASC_ISSUER_ID:?Set the ios-testflight environment secret ASC_ISSUER_ID}"
-          ASC_KEY_PATH="$RUNNER_TEMP/Jester-AuthKey.p8" bash ios/release/archive.sh "$RUNNER_TEMP/Jester.xcarchive" "$GITHUB_RUN_NUMBER" |
+          ASC_KEY_PATH="$RUNNER_TEMP/Jester-AuthKey.p8" bash ios/release/driver.sh archive upload "$RUNNER_TEMP/Jester.xcarchive" "$GITHUB_RUN_NUMBER" |
             tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
 
