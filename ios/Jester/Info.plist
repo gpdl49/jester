@@ -17,6 +17,8 @@
             </array>
         </dict>
     </array>
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
     <key>JesterOIDCClientID</key>
     <string>$(JESTER_OIDC_CLIENT_ID)</string>
 </dict>
