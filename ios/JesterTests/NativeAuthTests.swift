@@ -1,24 +1,32 @@
 import CryptoKit
 import Foundation
 import Security
+import SharedOIDC
 import XCTest
 @testable import Jester
 
+private extension Data {
+    var base64URL: String {
+        base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+}
+
 private final class TestCredentialStore: NativeCredentialStore, @unchecked Sendable {
     private let lock = NSLock()
-    private var credentials: NativeCredentials?
+    private var credentials: OIDCCredentials?
 
-    func load() -> NativeCredentials? { lock.withLock { credentials } }
-    func save(_ credentials: NativeCredentials) { lock.withLock { self.credentials = credentials } }
+    func load() -> OIDCCredentials? { lock.withLock { credentials } }
+    func save(_ credentials: OIDCCredentials) { lock.withLock { self.credentials = credentials } }
     func clear() { lock.withLock { credentials = nil } }
 }
 
 @MainActor
-private struct FixtureBrowser: NativeAuthBrowser {
+private struct FixtureBrowser: OIDCBrowser {
     let issuer: OAuthFixture
     var changeCallback: (inout URLComponents) -> Void = { _ in }
 
-    func open(_ url: URL, callbackScheme: String) async throws -> URL {
+    func authenticate(url: URL, callbackScheme: String) async throws -> URL {
         XCTAssertEqual(callbackScheme, "xyz.vidur.jester")
         XCTAssertEqual(url.path, "/oauth/v2/authorize")
         XCTAssertEqual(url.host, "z.vidur.xyz")
@@ -57,6 +65,8 @@ private actor OAuthFixture: HTTPTransport {
     var rejectOriginalAccess = false
     var rejectAllAccess = false
     var rejectRefresh = false
+    var transientRefreshFailure = false
+    var omitRefreshReplacement = false
     var refreshStarted: XCTestExpectation?
     var releaseRefresh: CheckedContinuation<Void, Never>?
     var redirect = "https://\(mediaHost)/thumb?X-Amz-Signature=fixture"
@@ -75,7 +85,8 @@ private actor OAuthFixture: HTTPTransport {
 
     func configure(groups: [String] = ["jester"], denied: Bool = false, wrongSubject: Bool = false,
                    fault: IdentityFault? = nil, rejectOriginalAccess: Bool = false, rejectAllAccess: Bool = false,
-                   rejectRefresh: Bool = false, pauseRefresh: XCTestExpectation? = nil) {
+                   rejectRefresh: Bool = false, pauseRefresh: XCTestExpectation? = nil,
+                   transientRefreshFailure: Bool = false, omitRefreshReplacement: Bool = false) {
         self.groups = groups
         self.denied = denied
         self.wrongSubject = wrongSubject
@@ -83,6 +94,8 @@ private actor OAuthFixture: HTTPTransport {
         self.rejectOriginalAccess = rejectOriginalAccess
         self.rejectAllAccess = rejectAllAccess
         self.rejectRefresh = rejectRefresh
+        self.transientRefreshFailure = transientRefreshFailure
+        self.omitRefreshReplacement = omitRefreshReplacement
         self.refreshStarted = pauseRefresh
     }
 
@@ -104,6 +117,15 @@ private actor OAuthFixture: HTTPTransport {
         switch url.host {
         case "z.vidur.xyz":
             XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            if url.path == "/.well-known/openid-configuration" {
+                return Fixture.reply(request, """
+                    {"issuer":"https://z.vidur.xyz",
+                    "authorization_endpoint":"https://z.vidur.xyz/oauth/v2/authorize",
+                    "token_endpoint":"https://z.vidur.xyz/oauth/v2/token",
+                    "revocation_endpoint":"https://z.vidur.xyz/oauth/v2/revoke",
+                    "jwks_uri":"https://z.vidur.xyz/oauth/v2/keys"}
+                    """)
+            }
             if url.path == "/oauth/v2/keys" {
                 return Fixture.reply(request, try publicKeys())
             }
@@ -124,7 +146,11 @@ private actor OAuthFixture: HTTPTransport {
                     "expires_in":3600,"id_token":"\(identity)"}
                     """)
             case ("/oauth/v2/token", "refresh_token"):
-                XCTAssertEqual(fields["refresh_token"], "refresh-\(refreshes)")
+                if !omitRefreshReplacement && !transientRefreshFailure {
+                    XCTAssertEqual(fields["refresh_token"], "refresh-\(refreshes)")
+                } else {
+                    XCTAssertEqual(fields["refresh_token"], "refresh-0")
+                }
                 refreshes += 1
                 if let refreshStarted {
                     await withCheckedContinuation { continuation in
@@ -133,6 +159,12 @@ private actor OAuthFixture: HTTPTransport {
                     }
                 }
                 if rejectRefresh { return Fixture.reply(request, #"{"error":"invalid_grant"}"#, status: 400) }
+                if transientRefreshFailure { return Fixture.reply(request, #"{"error":"temporarily_unavailable"}"#, status: 503) }
+                if omitRefreshReplacement {
+                    return Fixture.reply(request, """
+                        {"access_token":"new-access-\(refreshes)","token_type":"Bearer","expires_in":3600}
+                        """)
+                }
                 return Fixture.reply(request, """
                     {"access_token":"new-access-\(refreshes)","refresh_token":"refresh-\(refreshes)",
                     "token_type":"Bearer","expires_in":3600}
@@ -193,7 +225,7 @@ private actor OAuthFixture: HTTPTransport {
             "iss": fault == .issuer ? "https://other.invalid" : "https://z.vidur.xyz",
             "sub": "oidc-user", "aud": [fault == .audience ? "different-client" : Self.clientID, "382791829931688161"],
             "azp": fault == .authorizedParty ? "different-client" : Self.clientID,
-            "iat": instant - 5, "exp": fault == .expiry ? instant - 1 : instant + 3600,
+            "iat": instant - 5, "exp": fault == .expiry ? instant - 600 : instant + 3600,
             "nonce": fault == .nonce ? "different-nonce" : nonce,
             "at_hash": fault == .accessHash ? "different-access" :
                 Data(SHA256.hash(data: Data("original-access".utf8)).prefix(16)).base64URL
@@ -299,7 +331,7 @@ final class NativeAuthTests: XCTestCase {
                 XCTFail("Accepted an invalid callback")
             } catch NativeAuthError.invalidCallback {}
             let requests = await fixture.requests
-            XCTAssertTrue(requests.isEmpty)
+            XCTAssertFalse(requests.contains { $0.url?.path == "/oauth/v2/token" })
         }
     }
 
@@ -320,7 +352,7 @@ final class NativeAuthTests: XCTestCase {
 
     func testDeviceKeychainRoundTripWhenEntitled() throws {
         let store = KeychainCredentialStore(account: "native-auth-tests/\(UUID())")
-        let first = NativeCredentials(accessToken: "first", refreshToken: "refresh-0",
+        let first = OIDCCredentials(accessToken: "first", refreshToken: "refresh-0", idToken: nil,
                                       expiresAt: .distantFuture, subject: "fixture")
         do {
             try store.save(first)
@@ -331,7 +363,7 @@ final class NativeAuthTests: XCTestCase {
         // Entitled builds use the explicit group shared with the share extension.
         XCTAssertTrue(store.accessGroup?.hasSuffix("xyz.vidur.jester.shared") == true)
         XCTAssertEqual(try store.load()?.accessToken, "first")
-        try store.save(NativeCredentials(accessToken: "second", refreshToken: "refresh-1",
+        try store.save(OIDCCredentials(accessToken: "second", refreshToken: "refresh-1", idToken: nil,
                                          expiresAt: .distantFuture, subject: "fixture"))
         XCTAssertEqual(try store.load()?.refreshToken, "refresh-1")
         try store.clear()
@@ -356,7 +388,7 @@ final class NativeAuthTests: XCTestCase {
         let loginToken = try await session.tokens.accessToken(replacing: nil)
         XCTAssertEqual(loginToken, "original-access")
         let saved = try XCTUnwrap(store.load())
-        try store.save(NativeCredentials(accessToken: saved.accessToken, refreshToken: saved.refreshToken,
+        try store.save(OIDCCredentials(accessToken: saved.accessToken, refreshToken: saved.refreshToken, idToken: saved.idToken,
                                          expiresAt: .distantPast, subject: saved.subject))
         let restored = adapter(fixture, store: store)
         let restoredSession = try await restored.restore()
@@ -451,8 +483,8 @@ final class NativeAuthTests: XCTestCase {
     }
 
     private func rotated(_ access: String, _ refresh: String, expiresAt: Date = .distantFuture,
-                         subject: String = "oidc-user") -> NativeCredentials {
-        NativeCredentials(accessToken: access, refreshToken: refresh, expiresAt: expiresAt, subject: subject)
+                         subject: String = "oidc-user") -> OIDCCredentials {
+        OIDCCredentials(accessToken: access, refreshToken: refresh, idToken: nil, expiresAt: expiresAt, subject: subject)
     }
 
     func testSessionAdoptsCredentialsAnotherProcessRotated() async throws {
@@ -468,12 +500,46 @@ final class NativeAuthTests: XCTestCase {
         XCTAssertEqual(store.load()?.refreshToken, "refresh-other")
     }
 
+    func testShareRestoreRefreshesWithoutBrowserAndKeepsRefreshToken() async throws {
+        let fixture = OAuthFixture()
+        let store = TestCredentialStore()
+        let appSession = try await adapter(fixture, store: store).signIn()
+        var configuration = NativeAuthConfiguration()
+        configuration.publicClientID = OAuthFixture.clientID
+        let oauth = try XCTUnwrap(configuration.oidcClient(transport: fixture))
+        let extensionTokens = try XCTUnwrap(NativeTokenSession.restore(oauth: oauth, store: store))
+
+        await fixture.configure(omitRefreshReplacement: true)
+        let refreshed = try await extensionTokens.accessToken(replacing: "original-access")
+        XCTAssertEqual(refreshed, "new-access-1")
+        XCTAssertEqual(store.load()?.refreshToken, "refresh-0")
+
+        let adopted = try await appSession.tokens.accessToken(replacing: "original-access")
+        XCTAssertEqual(adopted, refreshed)
+        let refreshes = await fixture.refreshes
+        XCTAssertEqual(refreshes, 1)
+    }
+
+    func testTransientRefreshFailureKeepsSavedSession() async throws {
+        let fixture = OAuthFixture()
+        let store = TestCredentialStore()
+        let session = try await adapter(fixture, store: store).signIn()
+        await fixture.configure(transientRefreshFailure: true)
+        do {
+            _ = try await session.tokens.accessToken(replacing: "original-access")
+            XCTFail("Accepted a failed exchange")
+        } catch NativeAuthError.unavailable {}
+        XCTAssertEqual(store.load()?.refreshToken, "refresh-0")
+        let retained = try await session.tokens.accessToken(replacing: nil)
+        XCTAssertEqual(retained, "original-access")
+    }
+
     func testExpiredStoredRotationRefreshesWithTheStoredToken() async throws {
         let fixture = OAuthFixture()
         let store = TestCredentialStore()
         var configuration = NativeAuthConfiguration()
         configuration.publicClientID = OAuthFixture.clientID
-        let oauth = NativeOAuth(configuration: configuration, clientID: OAuthFixture.clientID, transport: fixture)
+        let oauth = try XCTUnwrap(configuration.oidcClient(transport: fixture))
         store.save(rotated("stored-access", "refresh-0", expiresAt: .distantPast))
         let tokens = NativeTokenSession(credentials: rotated("stale-access", "refresh-stale", expiresAt: .distantPast),
                                         oauth: oauth, store: store)
@@ -500,6 +566,30 @@ final class NativeAuthTests: XCTestCase {
         XCTAssertTrue(revoked.isEmpty)
         let next = try await session.tokens.accessToken(replacing: nil)
         XCTAssertEqual(next, "other-access")
+    }
+
+    func testInFlightRefreshCannotOverwriteAnotherUsersSession() async throws {
+        for rejected in [false, true] {
+            let fixture = OAuthFixture()
+            let store = TestCredentialStore()
+            let signIn = adapter(fixture, store: store)
+            let session = try await signIn.signIn()
+            let started = expectation(description: "refresh awaiting response")
+            await fixture.configure(rejectRefresh: rejected, pauseRefresh: started)
+            let refresh = Task { try await session.tokens.accessToken(replacing: "original-access") }
+            await fulfillment(of: [started], timeout: 5)
+            store.save(rotated("other-access", "other-refresh", subject: "other-user"))
+
+            await fixture.resumeRefresh()
+            do {
+                _ = try await refresh.value
+                XCTFail("Refresh revived a replaced session")
+            } catch JesterError.signedOut {}
+            try await signIn.signOut()
+            XCTAssertEqual(store.load()?.refreshToken, "other-refresh")
+            let revoked = await fixture.revoked
+            XCTAssertEqual(revoked, rejected ? [] : ["refresh-1"])
+        }
     }
 
     func testSignOutElsewhereEndsTheSessionWithoutRefreshing() async throws {

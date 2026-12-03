@@ -15,6 +15,12 @@ and [Apple setup reference](https://github.com/gpdl49/wardrobe/blob/8c30488/docs
 Jester uses the `xcode-27` runner with the iOS 27.2 SDK, targets iOS and iPadOS
 17.0, and uses its checked-in Xcode project.
 
+The **iOS** and **iOS TestFlight** workflows pin the shared simulator tests
+and unsigned archive verification to reviewed revisions. GitHub displays
+the simulator job as **Native checks / Test iOS**. The **iOS** workflow runs
+that job and unsigned archive verification independently. Jester's main
+ruleset requires the web **check** job.
+
 ## Verify the release
 
 After the workflow lands on `main`, open **Actions → iOS TestFlight → Run
@@ -24,8 +30,7 @@ uses fish syntax.
 
 ```fish
 set release_dir (mktemp -d)
-env -u IOS_DEVELOPMENT_TEAM -u IOS_OIDC_CLIENT_ID bash ios/release/archive.sh "$release_dir/Jester.xcarchive" 42
-python3 ios/release/test-verify-archive.py
+ios/release/driver.sh archive verify-unsigned "$release_dir/Jester.xcarchive" 42
 ```
 
 The archive check verifies the SDK, bundle ID and display name, deployment
@@ -38,6 +43,10 @@ shared Keychain group. It also requires the
 `AppIcon` compiled into `Assets.car` as an opaque 1024-pixel rendition for
 iPhone and iPad, and `ITSAppUsesNonExemptEncryption` set to Boolean `false`.
 The Actions summary records the archived version and build number.
+For a locally exported IPA, unpack it and pass `Payload/Jester.app` to
+`ios/release/driver.sh verify-ipa` with the configured Apple team and public
+OIDC client ID. The driver checks the app and the embedded extension again,
+including their signatures' shared Keychain group.
 
 ## Before enabling the first upload
 
@@ -97,7 +106,8 @@ the upload switch.
 
 ## Configure GitHub for upload
 
-The `ios-testflight` GitHub environment restricts deployments to `main` and
+The upload workflow requires a protected `main` ref. The `ios-testflight`
+GitHub environment restricts deployments to `main` and
 holds the upload credentials. It has no required reviewers: the manual
 dispatch in **upload** mode and the repository upload switch gate each
 upload. Use a
@@ -140,11 +150,16 @@ environment and leave the repository upload switch unset until authorized.
    numbering with the highest build already delivered to App Store Connect.
 4. Confirm the uploaded build finishes processing in App Store Connect and
    reaches the intended internal group. The export is marked for internal
-   testing only.
+   testing only. Before switching to local export with a separate uploader,
+   verify the processed build is marked **Internal** in TestFlight. Record
+   the successful upload and the processing result separately.
 
 ## Physical-device acceptance
 
 Install the processed TestFlight build on a physical iPhone and iPad.
+After upgrading to SharedOIDC, sign in again in the Jester app before
+opening the share extension. Both targets use a new Keychain record in the
+existing shared access group.
 Include an iOS or iPadOS 17 device if available. Verify the icon, version
 and build, then exercise sign-in and `GET /api/me` as a member and admin, a
 clear denial for an account without a role, session restore, token refresh

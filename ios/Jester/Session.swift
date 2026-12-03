@@ -1,4 +1,5 @@
 import Foundation
+import SharedOIDC
 
 /// The native auth adapter supplies an access token and owns persistence and
 /// refresh serialization. When given a rejected token it should return the
@@ -30,6 +31,12 @@ struct NativeAuthConfiguration: Sendable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return value?.isEmpty == false ? value : nil
     }()
+
+    func oidcClient(transport: any HTTPTransport) -> OIDCClient? {
+        guard let publicClientID else { return nil }
+        let configuration = OIDCConfiguration(issuer: issuer, clientID: publicClientID, redirectURI: callback, scopes: scopes)
+        return OIDCClient(configuration: configuration, transport: transport.send)
+    }
 }
 
 @MainActor
