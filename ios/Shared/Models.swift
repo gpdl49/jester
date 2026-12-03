@@ -40,8 +40,37 @@ enum PostStatus: String, Codable, Sendable {
     case draft, queued, publishing, published, failed, cancelled
 }
 
+enum MemeStatus: String, Codable, CaseIterable, Sendable {
+    case inbox, approved, rejected, archived
+}
+
+struct Tag: Codable, Equatable, Hashable, Sendable {
+    let name: String
+    let kind: String
+    let source: String?
+}
+
+struct Sensitivity: Decodable, Equatable, Sendable {
+    let nsfw: Bool
+    let politics: Bool
+    let slurs: Bool
+    let personalData: Bool
+    let notes: String?
+
+    var flags: [String] {
+        [(nsfw, "NSFW"), (politics, "Politics"), (slurs, "Slurs"), (personalData, "Personal data")]
+            .filter(\.0).map(\.1)
+    }
+}
+
+/// `MemeSummaryDto`. Fields beyond the ones the queue needs are optional so
+/// older fixtures and servers still decode.
 struct Meme: Decodable, Equatable, Identifiable, Sendable {
-    struct HardSet: Decodable, Equatable, Sendable { let count: Int }
+    struct HardSet: Decodable, Equatable, Sendable {
+        let count: Int
+        var id: String? = nil
+        var position: Int? = nil
+    }
     let hardSet: HardSet?
     let id: String
     let status: String
@@ -51,6 +80,22 @@ struct Meme: Decodable, Equatable, Identifiable, Sendable {
     let postStatus: PostStatus?
     let renditionsReady: Bool
     let thumbUrl: String
+    var source: String? = nil
+    var width: Int? = nil
+    var height: Int? = nil
+    var takenAt: Date? = nil
+    /// 0-100
+    var postability: Int? = nil
+    var rating: Int? = nil
+    var tags: [Tag]? = nil
+    var sensitivity: Sensitivity? = nil
+    var hasAttribution: Bool? = nil
+    var creditText: String? = nil
+    var duplicateOfId: String? = nil
+    var createdAt: Date? = nil
+    var updatedAt: Date? = nil
+
+    var memeStatus: MemeStatus? { MemeStatus(rawValue: status) }
 
     var title: String { [description, template].compactMap { $0 }.first { !$0.isEmpty } ?? "Meme" }
 
@@ -65,8 +110,12 @@ struct PostItem: Decodable, Equatable, Sendable {
     let meme: Meme
 }
 
+/// `PostSummaryDto`, or `PostDetailDto` when `items` is present.
 struct Post: Decodable, Equatable, Identifiable, Sendable {
-    struct Slideshow: Decodable, Equatable, Sendable { let finishInInstagram: Bool }
+    struct Slideshow: Decodable, Equatable, Sendable {
+        let finishInInstagram: Bool
+        var secondsPerPanel: Int? = nil
+    }
     let hardSet: Bool?
     let slideshow: Slideshow?
     let id: String
@@ -80,6 +129,14 @@ struct Post: Decodable, Equatable, Identifiable, Sendable {
     let items: [PostItem]?
     let renderedCaption: String?
     let captionWarnings: [String]?
+    var accountId: String? = nil
+    /// image, carousel or reel
+    var kind: String? = nil
+    var publishedAt: Date? = nil
+    var permalink: String? = nil
+    var error: String? = nil
+    var attempts: Int? = nil
+    var createdAt: Date? = nil
 
     var title: String {
         caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled post" : caption

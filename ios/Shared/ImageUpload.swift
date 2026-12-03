@@ -152,7 +152,19 @@ enum SharedImageLoader {
         return try validated(destination)
     }
 
-    private static func validated(_ file: URL) throws -> URL {
+    /// Copies a local file (for example from Files or the photo picker),
+    /// keeping its original bytes. Handles security-scoped URLs.
+    nonisolated static func copy(_ file: URL, into directory: URL) throws -> URL {
+        let scoped = file.startAccessingSecurityScopedResource()
+        defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+        let destination = directory.appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension(file.pathExtension.isEmpty ? "image" : file.pathExtension)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: file, to: destination)
+        return try validated(destination)
+    }
+
+    private nonisolated static func validated(_ file: URL) throws -> URL {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil), CGImageSourceGetCount(source) > 0,
               CGImageSourceGetType(source) != nil else {
             try? FileManager.default.removeItem(at: file)

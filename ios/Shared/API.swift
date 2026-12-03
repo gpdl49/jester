@@ -152,15 +152,19 @@ struct JesterAPI: Sendable {
         guard data.isEmpty else { throw JesterError.invalidResponse }
     }
 
+    /// Image bytes for a media path: `/api/memes/{id}/media/{thumb|display|original}`
+    /// (302 to the configured HTTPS media host) or `/api/triage/{id}/preview`
+    /// (bytes proxied by Jester).
     func media(_ path: String) async throws -> Data {
-        let match = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard match.count == 6, match[0].isEmpty, match[1] == "api", match[2] == "memes",
-              UUID(uuidString: String(match[3])) != nil, match[4] == "media", match[5] == "thumb"
-        else { throw JesterError.invalidResponse }
+        guard let kind = Self.mediaKind(path) else { throw JesterError.invalidResponse }
         // Refresh the signed URL once on object-store denial/expiration.
         for attempt in 0...1 {
             let (body, response) = try await authorized(path)
-            if response.statusCode == 302 {
+            if kind == .proxied, (200..<300).contains(response.statusCode) {
+                guard response.mimeType?.hasPrefix("image/") == true, !body.isEmpty else { throw JesterError.mediaUnavailable }
+                return body
+            }
+            if kind == .redirect, response.statusCode == 302 {
                 guard let location = response.value(forHTTPHeaderField: "Location"),
                       let destination = URL(string: location), Self.isSecure(destination),
                       destination.host == session.mediaHost, destination.fragment == nil,
@@ -180,6 +184,18 @@ struct JesterAPI: Sendable {
             throw JesterError.mediaUnavailable
         }
         throw JesterError.mediaUnavailable
+    }
+
+    enum MediaKind { case redirect, proxied }
+
+    static func mediaKind(_ path: String) -> MediaKind? {
+        let match = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard match.count >= 5, match[0].isEmpty, match[1] == "api", UUID(uuidString: String(match[3])) != nil
+        else { return nil }
+        if match.count == 6, match[2] == "memes", match[4] == "media",
+           ["thumb", "display", "original"].contains(match[5]) { return .redirect }
+        if match.count == 5, match[2] == "triage", match[4] == "preview" { return .proxied }
+        return nil
     }
 
     /// Direct upload: create a staging upload, PUT the bytes to the presigned
@@ -234,31 +250,31 @@ struct JesterAPI: Sendable {
         throw JesterError.invalidResponse
     }
 
-    private static func isSecure(_ url: URL) -> Bool {
+    static func isSecure(_ url: URL) -> Bool {
         url.scheme == "https" && url.host != nil && url.user == nil && url.password == nil
     }
 
-    private func postPath(_ id: String) throws -> String {
+    func postPath(_ id: String) throws -> String {
         guard UUID(uuidString: id) != nil else { throw JesterError.invalidResponse }
         return "/api/posts/\(id)"
     }
 
-    private func detail(_ post: Post) throws -> Post {
+    func detail(_ post: Post) throws -> Post {
         guard post.items != nil, post.renderedCaption != nil, post.captionWarnings != nil else {
             throw JesterError.invalidResponse
         }
         return post
     }
 
-    private func get<Value: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> Value {
+    func get<Value: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> Value {
         try decode(await request(path, query: query))
     }
 
-    private func write<Value: Decodable>(_ path: String, method: String, body: some Encodable) async throws -> Value {
+    func write<Value: Decodable>(_ path: String, method: String, body: some Encodable) async throws -> Value {
         try decode(await request(path, method: method, body: encode(body)))
     }
 
-    private func request(
+    func request(
         _ path: String, query: [URLQueryItem] = [], method: String = "GET", body: Data? = nil
     ) async throws -> Data {
         let (data, response) = try await authorized(path, query: query, method: method, body: body)
@@ -269,7 +285,7 @@ struct JesterAPI: Sendable {
         return data
     }
 
-    private func authorized(
+    func authorized(
         _ path: String, query: [URLQueryItem] = [], method: String = "GET", body: Data? = nil
     ) async throws -> (Data, HTTPURLResponse) {
         guard Self.isSecure(session.origin), var url = URLComponents(url: session.origin, resolvingAgainstBaseURL: false)
@@ -305,7 +321,7 @@ struct JesterAPI: Sendable {
         }
     }
 
-    private func check(_ data: Data, _ response: HTTPURLResponse) async throws {
+    func check(_ data: Data, _ response: HTTPURLResponse) async throws {
         let status = response.statusCode
         if status == 401 {
             await onExpiration()
@@ -320,13 +336,13 @@ struct JesterAPI: Sendable {
         }
     }
 
-    private func encode(_ body: some Encodable) throws -> Data {
+    func encode(_ body: some Encodable) throws -> Data {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         return try encoder.encode(body)
     }
 
-    private func decode<Value: Decodable>(_ data: Data) throws -> Value {
+    func decode<Value: Decodable>(_ data: Data) throws -> Value {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
             let value = try decoder.singleValueContainer().decode(String.self)

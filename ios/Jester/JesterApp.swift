@@ -71,9 +71,9 @@ final class NativeOnboarding {
             let api = JesterAPI(session: session, transport: transport) { [weak self] in
                 await self?.expire(id)
             }
-            _ = try await api.me()
+            let viewer = try await api.me()
             guard sessionID == id else { return }
-            workspace = Workspace(api: api)
+            workspace = Workspace(api: api, viewer: viewer)
             status = .ready
         } catch is CancellationError {
             status = .signedOut
