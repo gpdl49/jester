@@ -43,8 +43,8 @@ jobs:
       - name: Lint and build extension
         run: |
           web_ext="./.github/firefox/node_modules/.bin/web-ext"
-          "$web_ext" lint --source-dir extension/firefox --ignore-files '**/*.test.ts' README.md
-          "$web_ext" build --source-dir extension/firefox --ignore-files '**/*.test.ts' README.md \
+          "$web_ext" lint --source-dir extension/firefox --config extension/firefox/web-ext-config.mjs
+          "$web_ext" build --source-dir extension/firefox --config extension/firefox/web-ext-config.mjs \
             --artifacts-dir "$RUNNER_TEMP/firefox-unsigned"
 
       - name: Sign through Mozilla Add-ons
@@ -56,7 +56,7 @@ jobs:
           : "${WEB_EXT_API_KEY:?Set AMO_JWT_ISSUER in the firefox-amo environment}"
           : "${WEB_EXT_API_SECRET:?Set AMO_JWT_SECRET in the firefox-amo environment}"
           "./.github/firefox/node_modules/.bin/web-ext" sign \
-            --source-dir extension/firefox --ignore-files '**/*.test.ts' README.md \
+            --source-dir extension/firefox --config extension/firefox/web-ext-config.mjs \
             --channel unlisted --approval-timeout 600000 \
             --artifacts-dir "$RUNNER_TEMP/firefox-signed"
 
