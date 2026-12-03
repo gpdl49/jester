@@ -18,6 +18,7 @@ export default defineConfig({
 			"lib/**/*.test.{ts,tsx}",
 			"components/**/*.test.{ts,tsx}",
 			"test/**/*.test.ts",
+			"extension/**/*.test.ts",
 		],
 		globalSetup: ["test/global-setup.ts"],
 		setupFiles: ["test/setup.ts", "test/setup-dom.ts"],

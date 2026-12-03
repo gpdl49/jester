@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Save to Jester</title>
+		<link rel="stylesheet" href="split.css" />
+		<script type="module" src="split.js"></script>
+	</head>
+	<body>
+		<header>
+			<h1>Save to Jester</h1>
+			<a id="source" href="#top" target="_blank" rel="noreferrer">Source page</a>
+		</header>
+		<main>
+			<section class="stage">
+				<div class="toolbar">
+					<button type="button" id="detect">Detect gaps</button>
+					<button type="button" id="clear">Remove cuts</button>
+					<label><input type="checkbox" id="trim" checked /> Trim blank borders</label>
+				</div>
+				<p class="hint" id="hint">
+					Click the image to add a cut. Drag a line to move it; × removes it.
+				</p>
+				<div class="frame" id="frame">
+					<img id="image" alt="Selected meme" draggable="false" />
+					<div id="overlay"></div>
+				</div>
+			</section>
+			<aside>
+				<h2 id="count">Loading…</h2>
+				<ol id="panels"></ol>
+				<button type="button" id="save" class="primary" disabled>Save</button>
+				<p id="status" role="status"></p>
+			</aside>
+		</main>
+	</body>
+</html>

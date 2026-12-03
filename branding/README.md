@@ -7,7 +7,7 @@ hanger mark at every size.
 
 | Source | Used for |
 | --- | --- |
-| [icon.svg](icon.svg) | favicon (`app/icon.png`), Apple touch icon (`app/apple-icon.png`), PWA icons (`public/icons/icon-{192,512}.png`), iOS AppIcon |
+| [icon.svg](icon.svg) | favicon (`app/icon.png`), Apple touch icon (`app/apple-icon.png`), PWA icons (`public/icons/icon-{192,512}.png`), iOS AppIcon, Firefox extension icons (`extension/firefox/icons/icon-{48,96,128}.png`) |
 | [icon-maskable.svg](icon-maskable.svg) | maskable PWA icon (`public/icons/icon-maskable-512.png`), mark scaled to 80% to stay in the safe zone |
 | `components/brand-mark.tsx` | header mark, drawn inline from the same geometry (a test keeps them in sync) |
 

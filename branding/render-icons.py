@@ -26,6 +26,9 @@ OUTPUTS = [
     ("icon.svg", "public/icons/icon-512.png", 512),
     ("icon-maskable.svg", "public/icons/icon-maskable-512.png", 512),
     ("icon.svg", "ios/Jester/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png", 1024),
+    ("icon.svg", "extension/firefox/icons/icon-48.png", 48),
+    ("icon.svg", "extension/firefox/icons/icon-96.png", 96),
+    ("icon.svg", "extension/firefox/icons/icon-128.png", 128),
 ]
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"

@@ -6,6 +6,12 @@ build contract: [`docs/jester.md` in gpdl49/homestacks](https://github.com/gpdl4
 (copy in [docs/contract.md](docs/contract.md)). Agent conventions:
 [AGENTS.md](AGENTS.md).
 
+## Saving from Firefox
+
+The [Save to Jester extension](extension/firefox/README.md) saves an image
+from the right-click menu, or splits a stacked image into separate memes
+first.
+
 ## Local development
 
 ```sh

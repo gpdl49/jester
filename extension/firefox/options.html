@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>Save to Jester options</title>
+		<link rel="stylesheet" href="split.css" />
+		<script type="module" src="options.js"></script>
+		<style>
+			body {
+				padding: 1rem;
+				background: transparent;
+			}
+			form {
+				display: grid;
+				gap: 0.5rem;
+				max-width: 32rem;
+			}
+			input[type="url"] {
+				font: inherit;
+				padding: 0.4rem 0.6rem;
+				border-radius: 6px;
+				border: 1px solid var(--line);
+				background: var(--card);
+				color: var(--fg);
+			}
+			.row {
+				display: flex;
+				gap: 0.5rem;
+			}
+		</style>
+	</head>
+	<body>
+		<form id="form">
+			<label for="origin">Jester address</label>
+			<input type="url" id="origin" required placeholder="https://jester.vidur.xyz" />
+			<div class="row">
+				<button type="submit">Save</button>
+				<button type="button" id="check">Check connection</button>
+			</div>
+			<p id="status" role="status"></p>
+			<p class="hint">
+				The extension uses your Jester sign-in in this browser. If a save asks you to
+				sign in, open Jester, sign in, then try again.
+			</p>
+		</form>
+	</body>
+</html>
