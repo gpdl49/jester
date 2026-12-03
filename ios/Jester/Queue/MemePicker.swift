@@ -118,7 +118,9 @@ struct MemePicker: View {
     private func canAdd(_ meme: Meme) -> Bool {
         guard meme.canSelect(for: postID), selected.count < 10,
               !selected.contains(where: { $0.hardSet != nil }) else { return false }
-        if let set = meme.hardSet { return postID == nil && selected.isEmpty && set.count <= 10 }
+        // A new draft can hold a hard set as a carousel (up to 10 panels) or
+        // a slideshow Reel (up to 20).
+        if let set = meme.hardSet { return postID == nil && selected.isEmpty && set.count <= SlideshowOptions.maxPanels }
         return true
     }
 
