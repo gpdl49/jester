@@ -24,6 +24,13 @@ are PNG. Anything over Jester's 25 MiB limit is re-encoded as JPEG.
 
 ## Install
 
+The extension needs desktop Firefox 140 or later, which shows Mozilla's
+built-in data consent at install. It declares one required data category,
+`websiteContent`: the images it uploads come from web pages. Jester receives
+only the image bytes, their type and size, and the browser's own Jester
+session cookie; page and image addresses are never sent. Firefox for Android
+is not supported (it has no context menus).
+
 Firefox only installs signed extensions permanently, except in Developer
 Edition and Nightly.
 
@@ -34,15 +41,20 @@ Edition and Nightly.
   `false` in `about:config`, build the package (below) and open it with
   **Install Add-on From File…** in `about:addons`.
 - **Keep it in release Firefox**: sign the package as an unlisted add-on on
-  addons.mozilla.org (for example `web-ext sign --channel unlisted` with AMO
-  API credentials) and install the signed `.xpi`.
+  addons.mozilla.org and install the signed `.xpi`.
 
-Build the package from the repository root:
+Lint and build with the pinned web-ext from this directory.
+[web-ext-config.mjs](web-ext-config.mjs) keeps tests, this README and the
+config out of the package, which is written to `web-ext-artifacts/`:
 
 ```sh
 cd extension/firefox
-zip -r -FS ../../save-to-jester.xpi . -x '*.test.ts' -x README.md -x '.*'
+pnpm dlx web-ext@10.8.0 lint
+pnpm dlx web-ext@10.8.0 build
 ```
+
+Lint reports one warning, `KEY_FIREFOX_ANDROID_UNSUPPORTED_BY_MIN_VERSION`.
+It assumes Android support, which this desktop-only add-on doesn't declare.
 
 Open the add-on's **Preferences** to change the Jester address (default
 `https://jester.vidur.xyz`) and to check the connection. For local
