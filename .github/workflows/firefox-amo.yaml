@@ -1,0 +1,77 @@
+name: Firefox extension
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Build an unsigned package or sign for unlisted distribution
+        type: choice
+        options:
+          - verify
+          - sign
+        default: verify
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firefox-amo-release
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Package Firefox extension
+    if: github.repository == 'gpdl49/jester' && github.ref == 'refs/heads/main'
+    environment: firefox-amo
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Install packaging tools
+        working-directory: .github/firefox
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Lint and build extension
+        run: |
+          web_ext="./.github/firefox/node_modules/.bin/web-ext"
+          "$web_ext" lint --source-dir extension/firefox --ignore-files '**/*.test.ts' README.md
+          "$web_ext" build --source-dir extension/firefox --ignore-files '**/*.test.ts' README.md \
+            --artifacts-dir "$RUNNER_TEMP/firefox-unsigned"
+
+      - name: Sign through Mozilla Add-ons
+        if: inputs.mode == 'sign'
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          : "${WEB_EXT_API_KEY:?Set AMO_JWT_ISSUER in the firefox-amo environment}"
+          : "${WEB_EXT_API_SECRET:?Set AMO_JWT_SECRET in the firefox-amo environment}"
+          "./.github/firefox/node_modules/.bin/web-ext" sign \
+            --source-dir extension/firefox --ignore-files '**/*.test.ts' README.md \
+            --channel unlisted --approval-timeout 600000 \
+            --artifacts-dir "$RUNNER_TEMP/firefox-signed"
+
+      - name: Save unsigned package
+        if: inputs.mode == 'verify'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: save-to-jester-unsigned
+          path: ${{ runner.temp }}/firefox-unsigned/*.zip
+          if-no-files-found: error
+
+      - name: Save signed XPI
+        if: inputs.mode == 'sign'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: save-to-jester-signed
+          path: ${{ runner.temp }}/firefox-signed/*.xpi
+          if-no-files-found: error
