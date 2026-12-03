@@ -77,11 +77,11 @@ struct ShareView: View {
             ContentUnavailableView {
                 Label("Uploaded", systemImage: "checkmark.circle")
             } description: {
-                Text(model.hardSetID != nil
+                Text(model.queue.hardSetID != nil
                      ? "The set will appear in Jester when all panels have imported."
-                     : model.uploadedCount == 1
+                     : model.queue.uploadedCount == 1
                      ? "Jester will import the image shortly."
-                     : "Jester will import the \(model.uploadedCount) images shortly.")
+                     : "Jester will import the \(model.queue.uploadedCount) images shortly.")
             } actions: {
                 Button("Done") { model.finish() }
                     .buttonStyle(.borderedProminent)
@@ -96,8 +96,7 @@ struct ShareView: View {
                         if model.phase == .uploading {
                             ProgressView()
                         } else {
-                            Text(model.items.contains { if case .failed = $0.status { true } else { false } }
-                                 ? "Retry Upload" : "Upload to Jester")
+                            Text(model.queue.failedCount > 0 ? "Retry Upload" : "Upload to Jester")
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -111,22 +110,25 @@ struct ShareView: View {
         }
     }
 
+    private var queue: UploadQueue { model.queue }
+
     private var canReorder: Bool {
-        model.keepTogether && model.phase == .ready && model.hardSetID == nil
+        model.phase == .ready && queue.canReorder
     }
 
     private var uploadList: some View {
         List {
-            if model.canGroup {
-                Toggle("Keep these images together", isOn: $model.keepTogether)
-                    .disabled(model.phase == .uploading || model.hardSetID != nil || model.uploadedCount > 0)
-                if model.keepTogether {
+            if queue.canGroup {
+                Toggle("Keep these images together", isOn: Binding(
+                    get: { queue.keepTogether }, set: { queue.keepTogether = $0 }))
+                    .disabled(model.phase == .uploading || !queue.canChangeGrouping)
+                if queue.keepTogether {
                     Text("Jester saves these panels in the order shown.").font(.footnote)
                     if canReorder { EditButton() }
                 }
             }
-            ForEach($model.items) { $item in
-                ShareItemRow(item: $item, editable: model.phase == .ready && model.hardSetID == nil)
+            ForEach(Array(queue.items.enumerated()), id: \.element.id) { index, item in
+                UploadItemRow(item: item, queue: queue, position: queue.isGrouped ? index : nil)
                     .moveDisabled(!canReorder)
             }
             .onMove(perform: movePanels)
@@ -135,67 +137,10 @@ struct ShareView: View {
 
     private func movePanels(from offsets: IndexSet, to destination: Int) {
         guard canReorder else { return }
-        model.items.move(fromOffsets: offsets, toOffset: destination)
+        queue.move(fromOffsets: offsets, toOffset: destination)
     }
 
     private func message(_ title: String, systemImage: String, _ text: String) -> some View {
         ContentUnavailableView(title, systemImage: systemImage, description: Text(text))
-    }
-}
-
-private struct ShareItemRow: View {
-    @Binding var item: ShareModel.Item
-    let editable: Bool
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Group {
-                if let preview = item.preview {
-                    Image(uiImage: preview)
-                        .resizable()
-                        .scaledToFit()
-                } else {
-                    Rectangle().fill(.quaternary)
-                        .overlay { if item.status == .loading { ProgressView() } }
-                }
-            }
-            .frame(width: 96, height: 128)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text(cropDescription)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                if item.crop != nil {
-                    Toggle("Keep original", isOn: $item.keepOriginal)
-                        .disabled(!editable || !item.isPending)
-                }
-                statusView
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    private var cropDescription: String {
-        if item.status == .loading { return "Loading…" }
-        if item.animated { return "Animation, uploaded as is" }
-        if item.crop == nil { return "No crop suggested" }
-        return item.keepOriginal ? "Original framing" : "Auto-cropped"
-    }
-
-    @ViewBuilder
-    private var statusView: some View {
-        switch item.status {
-        case .loading, .ready:
-            EmptyView()
-        case .preparing:
-            Label { Text("Preparing…") } icon: { ProgressView() }.font(.footnote)
-        case .uploading:
-            Label { Text("Uploading…") } icon: { ProgressView() }.font(.footnote)
-        case .uploaded:
-            Label("Uploaded", systemImage: "checkmark.circle.fill").font(.footnote).foregroundStyle(.green)
-        case .unsupported(let text), .failed(let text):
-            Label(text, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.red)
-        }
     }
 }
