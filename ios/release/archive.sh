@@ -25,10 +25,24 @@ if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   exit 1
 fi
 
+# Verification archives are unsigned. Distribution archives are signed with
+# the team so the Keychain group shared by the app and its share extension is
+# recorded in each signature; export re-signs from those entitlements and
+# drops any that an unsigned archive never declared.
+signing=(CODE_SIGNING_ALLOWED=NO)
+if [[ -n "$team" ]]; then
+  : "${ASC_KEY_PATH:?Set ASC_KEY_PATH to the App Store Connect API key file for distribution}"
+  : "${ASC_KEY_ID:?Set ASC_KEY_ID for distribution}"
+  : "${ASC_ISSUER_ID:?Set ASC_ISSUER_ID for distribution}"
+  signing=(CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates
+    -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID"
+    -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+fi
+
 xcodebuild archive -project "$ios_dir/Jester.xcodeproj" -scheme Jester \
   -configuration Release -destination 'generic/platform=iOS' \
   -derivedDataPath "${archive%.xcarchive}-DerivedData" -archivePath "$archive" \
-  CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM="$team" \
+  "${signing[@]}" DEVELOPMENT_TEAM="$team" \
   CURRENT_PROJECT_VERSION="$build" JESTER_OIDC_CLIENT_ID="$client_id" -quiet >&2
 
 bash "$ios_dir/release/verify-archive.sh" "$archive" "$version" "$build"

@@ -1,7 +1,5 @@
-import AuthenticationServices
 import Foundation
 import Security
-import UIKit
 
 protocol NativeCredentialStore: Sendable {
     func load() throws -> NativeCredentials?
@@ -9,24 +7,78 @@ protocol NativeCredentialStore: Sendable {
     func clear() throws
 }
 
+/// Credentials live in the `<team>.xyz.vidur.jester.shared` Keychain access
+/// group so the app and its share extension use one session.
 struct KeychainCredentialStore: NativeCredentialStore {
-    let account: String
+    static let sharedGroup = "xyz.vidur.jester.shared"
 
-    private var query: [CFString: Any] {
-        [
+    let account: String
+    let accessGroup: String?
+
+    init(account: String, accessGroup: String? = KeychainCredentialStore.sharedAccessGroup) {
+        self.account = account
+        self.accessGroup = accessGroup
+    }
+
+    init(configuration: NativeAuthConfiguration) {
+        self.init(account: "\(configuration.issuer.absoluteString)/\(configuration.publicClientID ?? "")")
+    }
+
+    /// The explicit shared group with this build's team prefix. Items added
+    /// without a group go to the first entitled group, which names the prefix.
+    static let sharedAccessGroup: String? = {
+        let probe: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: "xyz.vidur.jester.access-group-probe",
+            kSecAttrAccount: "probe",
+            kSecAttrSynchronizable: false
+        ]
+        var result: CFTypeRef?
+        var status = SecItemCopyMatching(probe.merging([kSecReturnAttributes: true]) { $1 } as CFDictionary, &result)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(probe.merging([kSecReturnAttributes: true,
+                                               kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]) { $1 }
+                                as CFDictionary, &result)
+        }
+        guard status == errSecSuccess, let group = (result as? [String: Any])?[kSecAttrAccessGroup as String] as? String
+        else { return nil }
+        return sharedGroup(from: group)
+    }()
+
+    static func sharedGroup(from group: String) -> String? {
+        if group.hasSuffix(sharedGroup) { return group }
+        let prefix = group.prefix { $0 != "." }
+        guard prefix.count == 10, prefix.allSatisfy({ $0.isUppercase || $0.isNumber }), group.count > 11 else { return nil }
+        return "\(prefix).\(sharedGroup)"
+    }
+
+    private func query(group: String?) -> [CFString: Any] {
+        var query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: "xyz.vidur.jester.native-sign-in",
             kSecAttrAccount: account,
             kSecAttrSynchronizable: false
         ]
+        if let group { query[kSecAttrAccessGroup] = group }
+        return query
+    }
+
+    /// Runs against the shared group. A build signed without the shared group
+    /// entitlement falls back to the app's own default group.
+    private func perform(_ operation: ([CFString: Any]) -> OSStatus) -> OSStatus {
+        let status = operation(query(group: accessGroup))
+        guard status == errSecMissingEntitlement, accessGroup != nil else { return status }
+        return operation(query(group: nil))
     }
 
     func load() throws -> NativeCredentials? {
-        var request = query
-        request[kSecReturnData] = true
-        request[kSecMatchLimit] = kSecMatchLimitOne
         var value: CFTypeRef?
-        let status = SecItemCopyMatching(request as CFDictionary, &value)
+        let status = perform { query in
+            var request = query
+            request[kSecReturnData] = true
+            request[kSecMatchLimit] = kSecMatchLimitOne
+            return SecItemCopyMatching(request as CFDictionary, &value)
+        }
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess else { throw NativeAuthError.storage(status) }
         guard let data = value as? Data, let credentials = try? JSONDecoder().decode(NativeCredentials.self, from: data)
@@ -39,19 +91,23 @@ struct KeychainCredentialStore: NativeCredentialStore {
             kSecValueData: try JSONEncoder().encode(credentials),
             kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         ]
-        var status = SecItemUpdate(query as CFDictionary, value as CFDictionary)
-        if status == errSecItemNotFound {
-            status = SecItemAdd(query.merging(value) { _, new in new } as CFDictionary, nil)
+        let status = perform { query in
+            let status = SecItemUpdate(query as CFDictionary, value as CFDictionary)
+            guard status == errSecItemNotFound else { return status }
+            return SecItemAdd(query.merging(value) { _, new in new } as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw NativeAuthError.storage(status) }
     }
 
     func clear() throws {
-        let status = SecItemDelete(query as CFDictionary)
+        let status = perform { SecItemDelete($0 as CFDictionary) }
         guard status == errSecSuccess || status == errSecItemNotFound else { throw NativeAuthError.storage(status) }
     }
 }
 
+/// Serializes refresh within one process. The app and the share extension
+/// share stored credentials and a rotating refresh token, so the session
+/// re-reads storage before refreshing and after a rejected refresh.
 actor NativeTokenSession: AccessTokenProviding {
     private let oauth: NativeOAuth
     private let store: any NativeCredentialStore
@@ -67,12 +123,30 @@ actor NativeTokenSession: AccessTokenProviding {
     func accessToken(replacing rejectedToken: String?) async throws -> String {
         guard let current = credentials else { throw JesterError.signedOut }
         if let inFlight { return try await token(from: inFlight) }
-        if rejectedToken != current.accessToken, current.expiresAt.timeIntervalSince(oauth.now()) > 30 {
-            return current.accessToken
-        }
-        let flight = Task { try await refresh(current) }
+        if isUsable(current, rejecting: rejectedToken) { return current.accessToken }
+        let flight = Task { try await refresh(current, rejecting: rejectedToken) }
         inFlight = flight
         return try await token(from: flight)
+    }
+
+    private func isUsable(_ credentials: NativeCredentials, rejecting rejectedToken: String?) -> Bool {
+        rejectedToken != credentials.accessToken && credentials.expiresAt.timeIntervalSince(oauth.now()) > 30
+    }
+
+    private enum Stored {
+        case unchanged
+        case rotated(NativeCredentials)
+        case removed
+    }
+
+    /// Compares storage with the refresh token this session holds. Another
+    /// process may have rotated it, signed out, or signed in as someone else.
+    private func stored(comparedWith current: NativeCredentials) -> Stored {
+        let stored: NativeCredentials?
+        do { stored = try store.load() } catch { return .unchanged }
+        guard let stored else { return .removed }
+        if stored.refreshToken == current.refreshToken { return .unchanged }
+        return stored.subject == current.subject ? .rotated(stored) : .removed
     }
 
     private func token(from flight: Task<NativeCredentials, Error>) async throws -> String {
@@ -82,12 +156,31 @@ actor NativeTokenSession: AccessTokenProviding {
         return replacement.accessToken
     }
 
-    private func refresh(_ current: NativeCredentials) async throws -> NativeCredentials {
+    private func refresh(_ held: NativeCredentials, rejecting rejectedToken: String?) async throws -> NativeCredentials {
         defer { inFlight = nil }
+        var current = held
+        switch stored(comparedWith: held) {
+        case .unchanged: break
+        case .removed:
+            // Another process signed out. Its storage is not this session's to clear.
+            credentials = nil
+            throw JesterError.signedOut
+        case .rotated(let newer):
+            credentials = newer
+            if isUsable(newer, rejecting: rejectedToken) { return newer }
+            current = newer
+        }
+
         let replacement: NativeCredentials
         do {
             replacement = try await oauth.refresh(current)
         } catch JesterError.signedOut {
+            // The other process can rotate the token between the read above and
+            // this exchange. Adopt its credentials instead of signing out.
+            if credentials != nil, case .rotated(let newer) = stored(comparedWith: current) {
+                credentials = newer
+                return newer
+            }
             if credentials != nil {
                 credentials = nil
                 // The expiration handler also clears storage and reports any failure.
@@ -132,70 +225,6 @@ protocol NativeAuthBrowser {
 }
 
 @MainActor
-final class SystemAuthBrowser: NSObject, NativeAuthBrowser, ASWebAuthenticationPresentationContextProviding {
-    private var session: ASWebAuthenticationSession?
-    private var anchor: ASPresentationAnchor?
-    private var callback: CheckedContinuation<URL, Error>?
-    private var attempt: UUID?
-
-    func open(_ url: URL, callbackScheme: String) async throws -> URL {
-        guard session == nil,
-              let window = UIApplication.shared.connectedScenes
-                .compactMap({ $0 as? UIWindowScene })
-                .first(where: { $0.activationState == .foregroundActive && $0.keyWindow != nil })?.keyWindow
-        else { throw NativeAuthError.unavailable }
-
-        let id = UUID()
-        attempt = id
-        anchor = window
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                callback = continuation
-                if Task.isCancelled {
-                    finish(id, with: .failure(CancellationError()))
-                    return
-                }
-                let session = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { url, error in
-                    let result: Result<URL, Error>
-                    if let url {
-                        result = .success(url)
-                    } else if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin {
-                        result = .failure(CancellationError())
-                    } else {
-                        result = .failure(NativeAuthError.unavailable)
-                    }
-                    Task { @MainActor in self.finish(id, with: result) }
-                }
-                session.presentationContextProvider = self
-                // App sign-out is independent of a shared browser SSO session.
-                session.prefersEphemeralWebBrowserSession = true
-                self.session = session
-                if !session.start() { finish(id, with: .failure(NativeAuthError.unavailable)) }
-            }
-        } onCancel: {
-            Task { @MainActor in
-                guard self.attempt == id else { return }
-                self.session?.cancel()
-                self.finish(id, with: .failure(CancellationError()))
-            }
-        }
-    }
-
-    private func finish(_ id: UUID, with result: Result<URL, Error>) {
-        guard attempt == id, let callback else { return }
-        self.callback = nil
-        attempt = nil
-        session = nil
-        anchor = nil
-        callback.resume(with: result)
-    }
-
-    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        anchor!
-    }
-}
-
-@MainActor
 final class OAuthNativeSignIn: NativeSignIn {
     private let oauth: NativeOAuth?
     private let store: any NativeCredentialStore
@@ -203,12 +232,6 @@ final class OAuthNativeSignIn: NativeSignIn {
     private var active: NativeTokenSession?
 
     var isAvailable: Bool { oauth != nil }
-
-    convenience init(configuration: NativeAuthConfiguration = NativeAuthConfiguration()) {
-        self.init(configuration: configuration, transport: URLSessionTransport(),
-                  store: KeychainCredentialStore(account: "\(configuration.issuer.absoluteString)/\(configuration.publicClientID ?? "")"),
-                  browser: SystemAuthBrowser())
-    }
 
     init(configuration: NativeAuthConfiguration, transport: any HTTPTransport,
          store: any NativeCredentialStore, browser: any NativeAuthBrowser) {

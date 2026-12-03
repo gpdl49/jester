@@ -80,10 +80,22 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Write App Store Connect key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          : "${ASC_KEY_P8:?Set the ios-testflight environment secret ASC_KEY_P8}"
+          umask 077
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/Jester-AuthKey.p8"
+
+      # The archive is signed with the team so the shared Keychain group in
+      # both targets' entitlements survives export.
       - name: Archive and verify Release for distribution
         env:
           IOS_DEVELOPMENT_TEAM: ${{ vars.IOS_DEVELOPMENT_TEAM }}
           IOS_OIDC_CLIENT_ID: ${{ vars.IOS_OIDC_CLIENT_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
@@ -93,7 +105,9 @@ jobs:
           }
           : "${IOS_DEVELOPMENT_TEAM:?Set the ios-testflight environment variable IOS_DEVELOPMENT_TEAM}"
           : "${IOS_OIDC_CLIENT_ID:?Set the ios-testflight environment variable IOS_OIDC_CLIENT_ID}"
-          bash ios/release/archive.sh "$RUNNER_TEMP/Jester.xcarchive" "$GITHUB_RUN_NUMBER" |
+          : "${ASC_KEY_ID:?Set the ios-testflight environment secret ASC_KEY_ID}"
+          : "${ASC_ISSUER_ID:?Set the ios-testflight environment secret ASC_ISSUER_ID}"
+          ASC_KEY_PATH="$RUNNER_TEMP/Jester-AuthKey.p8" bash ios/release/archive.sh "$RUNNER_TEMP/Jester.xcarchive" "$GITHUB_RUN_NUMBER" |
             tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
 
@@ -114,16 +128,11 @@ jobs:
           IOS_DEVELOPMENT_TEAM: ${{ vars.IOS_DEVELOPMENT_TEAM }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
           : "${ASC_KEY_ID:?Set the ios-testflight environment secret ASC_KEY_ID}"
           : "${ASC_ISSUER_ID:?Set the ios-testflight environment secret ASC_ISSUER_ID}"
-          : "${ASC_KEY_P8:?Set the ios-testflight environment secret ASC_KEY_P8}"
-          umask 077
           key_path="$RUNNER_TEMP/Jester-AuthKey.p8"
           trap 'rm -f "$key_path"' EXIT
-          printf '%s\n' "$ASC_KEY_P8" > "$key_path"
-          unset ASC_KEY_P8
           options="$RUNNER_TEMP/Jester-ExportOptions.plist"
           cp ios/ExportOptions.plist "$options"
           plutil -insert teamID -string "$IOS_DEVELOPMENT_TEAM" "$options"
