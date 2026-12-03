@@ -34,7 +34,7 @@ jobs:
   native:
     name: Native checks
     needs: preflight
-    uses: gpdl49/ios-shared/.github/workflows/ios-checks.yml@9a50092559b296e409a15e3fbac2285a0e1630dc
+    uses: gpdl49/ios-shared/.github/workflows/ios-checks.yml@ac14b5ca40846ca5e9941e49b1d7e7984c6cc832
     with:
       project: ios/Jester.xcodeproj
       scheme: Jester
