@@ -9,7 +9,12 @@ import {
 import { renderPost } from "@/lib/instagram/render";
 import { markNeedsReconnect } from "@/lib/instagram/service";
 import { renderCaption } from "@/lib/posts/caption";
-import { INSTAGRAM_URL_TTL_SECONDS, instagramKey, presignGet } from "@/lib/s3";
+import {
+	INSTAGRAM_URL_TTL_SECONDS,
+	instagramKey,
+	instagramSlideshowKey,
+	presignGet,
+} from "@/lib/s3";
 import { getSetting } from "@/lib/settings";
 
 export type PublishOptions = {
@@ -56,7 +61,7 @@ export async function publishPost(
 		},
 	});
 
-	if (!post) {
+	if (!post || post.finishInInstagram) {
 		return;
 	}
 
@@ -239,7 +244,18 @@ export async function publishPost(
 			containerAt = nowFn();
 
 			const singleItem = post.items[0];
-			if (post.items.length === 1 && singleItem) {
+			if (post.kind === "reel") {
+				const videoUrl = await presignGet(instagramSlideshowKey(postId), {
+					expiresIn: INSTAGRAM_URL_TTL_SECONDS,
+				});
+				const reel = await client.createReelContainer({
+					igUserId: account.igUserId,
+					token: accessToken,
+					videoUrl,
+					caption: renderedCaption,
+				});
+				containerIds = [reel.id];
+			} else if (post.items.length === 1 && singleItem) {
 				const presignedUrl = await presignGet(
 					instagramKey(postId, singleItem.position),
 					{ expiresIn: INSTAGRAM_URL_TTL_SECONDS },

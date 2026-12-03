@@ -48,7 +48,7 @@ export const ATTRIBUTION_PLATFORMS = [
 export type AttributionPlatform = (typeof ATTRIBUTION_PLATFORMS)[number];
 export type UploadStatus = "pending" | "complete" | "imported" | "failed";
 export type DeletionStatus = "pending" | "done" | "skipped" | "failed";
-export type PostKind = "image" | "carousel";
+export type PostKind = "image" | "carousel" | "reel";
 export const POST_STATUSES = [
 	"draft",
 	"queued",
@@ -145,6 +145,7 @@ export type TagDto = { name: string; kind: TagKind; source: "ai" | "user" };
 export type TagCountDto = { name: string; kind: TagKind; count: number };
 
 export type MemeSummaryDto = {
+	hardSet?: { id: string; count: number; position: number };
 	id: string;
 	source: MemeSource;
 	status: MemeStatus;
@@ -200,6 +201,7 @@ export type AttributionCandidateDto = {
 };
 
 export type MemeDetailDto = MemeSummaryDto & {
+	hardSetMemberIds?: string[];
 	contentType: string;
 	size: number;
 	sha256: string;
@@ -268,7 +270,10 @@ export type UploadDto = {
 	createdAt: string;
 };
 
+export type HardSetSlot = { id: string; position: number; count: number };
+
 export type UploadCreatedDto = {
+	hardSet?: HardSetSlot;
 	upload: UploadDto;
 	uploadUrl: string;
 	uploadHeaders: Record<string, string>;
@@ -297,6 +302,7 @@ export type PostItemDto = {
 };
 
 export type PostSummaryDto = {
+	slideshow?: { secondsPerPanel: number; finishInInstagram: boolean };
 	id: string;
 	accountId: string | null;
 	kind: PostKind;
@@ -315,6 +321,7 @@ export type PostSummaryDto = {
 };
 
 export type PostDetailDto = PostSummaryDto & {
+	hardSet?: boolean;
 	items: PostItemDto[];
 	attempts: number;
 	igMediaId: string | null;

@@ -77,7 +77,9 @@ struct ShareView: View {
             ContentUnavailableView {
                 Label("Uploaded", systemImage: "checkmark.circle")
             } description: {
-                Text(model.uploadedCount == 1
+                Text(model.hardSetID != nil
+                     ? "The set will appear in Jester when all panels have imported."
+                     : model.uploadedCount == 1
                      ? "Jester will import the image shortly."
                      : "Jester will import the \(model.uploadedCount) images shortly.")
             } actions: {
@@ -85,11 +87,7 @@ struct ShareView: View {
                     .buttonStyle(.borderedProminent)
             }
         case .ready, .uploading:
-            List {
-                ForEach($model.items) { $item in
-                    ShareItemRow(item: $item, editable: model.phase == .ready)
-                }
-            }
+            uploadList
             .safeAreaInset(edge: .bottom) {
                 Button {
                     model.upload()
@@ -111,6 +109,33 @@ struct ShareView: View {
                 .background(.bar)
             }
         }
+    }
+
+    private var canReorder: Bool {
+        model.keepTogether && model.phase == .ready && model.hardSetID == nil
+    }
+
+    private var uploadList: some View {
+        List {
+            if model.canGroup {
+                Toggle("Keep these images together", isOn: $model.keepTogether)
+                    .disabled(model.phase == .uploading || model.hardSetID != nil || model.uploadedCount > 0)
+                if model.keepTogether {
+                    Text("Jester saves these panels in the order shown.").font(.footnote)
+                    if canReorder { EditButton() }
+                }
+            }
+            ForEach($model.items) { $item in
+                ShareItemRow(item: $item, editable: model.phase == .ready && model.hardSetID == nil)
+                    .moveDisabled(!canReorder)
+            }
+            .onMove(perform: movePanels)
+        }
+    }
+
+    private func movePanels(from offsets: IndexSet, to destination: Int) {
+        guard canReorder else { return }
+        model.items.move(fromOffsets: offsets, toOffset: destination)
     }
 
     private func message(_ title: String, systemImage: String, _ text: String) -> some View {

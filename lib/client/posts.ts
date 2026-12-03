@@ -46,6 +46,7 @@ export function useCreatePost() {
 			accountId?: string | null;
 			scheduledAt?: string | null;
 			status?: "draft" | "queued";
+			slideshow?: { secondsPerPanel: number; finishInInstagram: boolean };
 		}) => api.post<PostDetailDto>("/posts", body),
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: queryKeys.posts });
@@ -118,5 +119,21 @@ export function useSchedulePreview(days = 14) {
 	return useQuery({
 		queryKey: [...queryKeys.schedule, "preview", days],
 		queryFn: () => api.get<SchedulePreviewDto>("/schedule/preview", { days }),
+	});
+}
+
+export async function requestSlideshow(id: string) {
+	return api.post<{ accepted: boolean }>(`/posts/${api.enc(id)}/slideshow`);
+}
+
+export function useSlideshowStatus(id: string, polling: boolean) {
+	return useQuery({
+		queryKey: [...queryKeys.post(id), "slideshow"],
+		queryFn: () =>
+			api.get<{ ready: boolean }>(`/posts/${api.enc(id)}/slideshow`, {
+				status: "1",
+			}),
+		refetchInterval: (query) =>
+			polling && !query.state.data?.ready ? 3000 : false,
 	});
 }

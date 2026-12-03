@@ -56,6 +56,7 @@ export function MemeDetail({ id }: { id: string }) {
 	const [template, setTemplate] = useState("");
 	const [notes, setNotes] = useState("");
 	const [newTagName, setNewTagName] = useState("");
+	const [slideSeconds, setSlideSeconds] = useState(4);
 	const [isAddingToPost, setIsAddingToPost] = useState(false);
 	const [postError, setPostError] = useState<string | null>(null);
 	const [playingGifId, setPlayingGifId] = useState<string | null>(null);
@@ -198,12 +199,16 @@ export function MemeDetail({ id }: { id: string }) {
 		patch({ id: meme.id, patch: { rating: newRating } });
 	};
 
-	const handleAddToPost = async () => {
+	const handleAddToPost = async (slideshow?: {
+		secondsPerPanel: number;
+		finishInInstagram: boolean;
+	}) => {
 		setIsAddingToPost(true);
 		setPostError(null);
 		try {
 			const post = await api.post<PostDetailDto>("/posts", {
-				memeIds: [meme.id],
+				memeIds: meme.hardSetMemberIds ?? [meme.id],
+				...(slideshow ? { slideshow } : {}),
 				status: "draft",
 			});
 			router.push(`/posts/${post.id}`);
@@ -293,23 +298,106 @@ export function MemeDetail({ id }: { id: string }) {
 					<Button
 						size="sm"
 						variant="primary"
-						disabled={isAddingToPost}
-						onClick={handleAddToPost}
+						disabled={
+							isAddingToPost ||
+							(meme.hardSet != null &&
+								(meme.hardSet.count > 10 ||
+									meme.status !== "approved" ||
+									!!meme.postId))
+						}
+						onClick={() => void handleAddToPost()}
 					>
 						<Plus className="size-3.5" />
-						Add to post
+						{meme.hardSet ? "Create carousel draft" : "Add to post"}
 					</Button>
-					<Button
-						size="sm"
-						variant="danger-ghost"
-						disabled={isDeleting}
-						onClick={handleDelete}
-					>
-						<Trash2 className="size-3.5" />
-					</Button>
+					{!meme.hardSet && (
+						<Button
+							size="sm"
+							variant="danger-ghost"
+							disabled={isDeleting}
+							onClick={handleDelete}
+						>
+							<Trash2 className="size-3.5" />
+						</Button>
+					)}
 				</div>
 			</div>
 
+			{meme.hardSet && (
+				<section
+					className="mb-4 space-y-3 rounded-xl border border-line bg-surface p-4"
+					aria-label="Hard set"
+				>
+					<h2 className="font-semibold">
+						Hard set · {meme.hardSet.count} panels
+					</h2>
+					<ol className="flex gap-2 overflow-x-auto">
+						{meme.hardSetMemberIds?.map((memberId, index) => (
+							<li key={memberId} className="shrink-0">
+								<Link
+									href={`/memes/${memberId}`}
+									aria-current={memberId === meme.id ? "page" : undefined}
+									className="block rounded border border-line px-3 py-2 text-sm"
+								>
+									Panel {index + 1}
+								</Link>
+							</li>
+						))}
+					</ol>
+					{meme.hardSet.count > 10 && (
+						<p className="text-sm">
+							Instagram carousels through Jester fit up to 10 panels. Create a
+							Reel to include every panel.
+						</p>
+					)}
+					{meme.status === "approved" && !meme.postId && (
+						<div className="flex flex-wrap items-center gap-2">
+							<label className="flex items-center gap-2 text-sm">
+								Seconds per panel
+								<select
+									value={slideSeconds}
+									onChange={(event) =>
+										setSlideSeconds(Number(event.target.value))
+									}
+									className="rounded border border-line bg-canvas p-1"
+								>
+									{[2, 3, 4, 5, 6, 8, 10].map((seconds) => (
+										<option key={seconds} value={seconds}>
+											{seconds}
+										</option>
+									))}
+								</select>
+							</label>
+							<Button
+								size="sm"
+								variant="secondary"
+								disabled={isAddingToPost}
+								onClick={() =>
+									void handleAddToPost({
+										secondsPerPanel: slideSeconds,
+										finishInInstagram: false,
+									})
+								}
+							>
+								Create Reel draft
+							</Button>
+							<Button
+								size="sm"
+								variant="secondary"
+								disabled={isAddingToPost}
+								onClick={() =>
+									void handleAddToPost({
+										secondsPerPanel: slideSeconds,
+										finishInInstagram: true,
+									})
+								}
+							>
+								Prepare Reel for Instagram music
+							</Button>
+						</div>
+					)}
+				</section>
+			)}
 			{(patchError || analyzeError) && (
 				<div
 					role="alert"

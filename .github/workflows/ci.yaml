@@ -57,6 +57,9 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Install slideshow encoder
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
       - name: Test
         run: pnpm test
 

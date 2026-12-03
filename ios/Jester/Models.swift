@@ -23,10 +23,17 @@ struct Upload: Decodable, Equatable, Sendable {
     let error: String?
 }
 
+struct HardSetSlot: Codable, Equatable, Sendable {
+    let id: UUID
+    let count: Int
+    let position: Int
+}
+
 struct UploadCreated: Decodable, Sendable {
     let upload: Upload
     let uploadUrl: String
     let uploadHeaders: [String: String]
+    let hardSet: HardSetSlot?
 }
 
 enum PostStatus: String, Codable, Sendable {
@@ -34,6 +41,8 @@ enum PostStatus: String, Codable, Sendable {
 }
 
 struct Meme: Decodable, Equatable, Identifiable, Sendable {
+    struct HardSet: Decodable, Equatable, Sendable { let count: Int }
+    let hardSet: HardSet?
     let id: String
     let status: String
     let description: String?
@@ -57,6 +66,9 @@ struct PostItem: Decodable, Equatable, Sendable {
 }
 
 struct Post: Decodable, Equatable, Identifiable, Sendable {
+    struct Slideshow: Decodable, Equatable, Sendable { let finishInInstagram: Bool }
+    let hardSet: Bool?
+    let slideshow: Slideshow?
     let id: String
     let status: PostStatus
     let caption: String

@@ -24,6 +24,7 @@ import {
 import { CaptionEditor } from "./caption-editor";
 import { CarouselOrder } from "./carousel-order";
 import { InstagramPreview } from "./instagram-preview";
+import { SlideshowPreview } from "./slideshow-preview";
 
 export function PostDetailPage({ id }: { id: string }) {
 	const { data: post, isLoading, error } = usePost(id);
@@ -73,6 +74,7 @@ export function PostDetailPage({ id }: { id: string }) {
 	const isReadOnly =
 		post.status === "publishing" || post.status === "published";
 
+	const manual = post.slideshow?.finishInInstagram ?? false;
 	const handleSave = async (statusOverride?: "draft" | "queued") => {
 		const scheduledAtVal = customDate
 			? new Date(customDate).toISOString()
@@ -80,8 +82,10 @@ export function PostDetailPage({ id }: { id: string }) {
 		try {
 			await patchMutation.mutateAsync({
 				caption,
-				memeIds: items.map((i) => i.meme.id),
-				altTexts: items.map((i) => i.altText ?? null),
+				...(!post.hardSet ? { memeIds: items.map((i) => i.meme.id) } : {}),
+				...(!post.slideshow
+					? { altTexts: items.map((i) => i.altText ?? null) }
+					: {}),
 				scheduledAt: scheduledAtVal,
 				...(statusOverride ? { status: statusOverride } : {}),
 			});
@@ -131,7 +135,7 @@ export function PostDetailPage({ id }: { id: string }) {
 				<div className="flex items-center gap-2">
 					{!isReadOnly && post.status !== "cancelled" && (
 						<>
-							{post.status === "draft" && (
+							{post.status === "draft" && !manual && (
 								<Button
 									variant="secondary"
 									size="sm"
@@ -161,14 +165,16 @@ export function PostDetailPage({ id }: { id: string }) {
 								)}
 							</Button>
 
-							<Button
-								variant="secondary"
-								size="sm"
-								onClick={handlePublishNow}
-								disabled={publishNowMutation.isPending}
-							>
-								<Send className="size-4" /> Publish Now
-							</Button>
+							{!manual && (
+								<Button
+									variant="secondary"
+									size="sm"
+									onClick={handlePublishNow}
+									disabled={publishNowMutation.isPending}
+								>
+									<Send className="size-4" /> Publish Now
+								</Button>
+							)}
 
 							<Button
 								variant="ghost"
@@ -214,7 +220,8 @@ export function PostDetailPage({ id }: { id: string }) {
 						<CarouselOrder
 							items={items}
 							onChange={setItems}
-							disabled={isReadOnly}
+							disabled={isReadOnly || !!post.slideshow}
+							lockOrder={post.hardSet}
 						/>
 					</div>
 
@@ -228,67 +235,74 @@ export function PostDetailPage({ id }: { id: string }) {
 						/>
 					</div>
 
-					{/* Scheduling options */}
-					<div className="rounded-xl border border-line bg-surface p-4 shadow-xs space-y-4">
-						<div className="flex items-center gap-2 text-sm font-semibold text-fg">
-							<Calendar className="size-4 text-accent" />
-							Scheduling
-						</div>
+					{post.slideshow && post.status !== "cancelled" && (
+						<SlideshowPreview post={post} />
+					)}
+					{!manual && (
+						<div className="rounded-xl border border-line bg-surface p-4 shadow-xs space-y-4">
+							<div className="flex items-center gap-2 text-sm font-semibold text-fg">
+								<Calendar className="size-4 text-accent" />
+								Scheduling
+							</div>
 
-						<div className="grid gap-4 sm:grid-cols-2">
-							<Field label="Custom Date & Time" htmlFor="post-custom-date">
-								<Input
-									id="post-custom-date"
-									type="datetime-local"
-									value={customDate}
-									onChange={(e) => setCustomDate(e.target.value)}
-									disabled={isReadOnly}
-									className="text-xs font-mono"
-								/>
-							</Field>
-
-							{slots && slots.length > 0 && (
-								<Field label="Recurring Weekly Slot" htmlFor="post-slot-picker">
-									<Select
-										id="post-slot-picker"
+							<div className="grid gap-4 sm:grid-cols-2">
+								<Field label="Custom Date & Time" htmlFor="post-custom-date">
+									<Input
+										id="post-custom-date"
+										type="datetime-local"
+										value={customDate}
+										onChange={(e) => setCustomDate(e.target.value)}
 										disabled={isReadOnly}
-										onChange={(e) => {
-											// Helper to set datetime relative to selected weekday/time
-											const val = e.target.value;
-											if (!val) {
-												setCustomDate("");
-											}
-										}}
-									>
-										<option value="">Next available free slot</option>
-										{slots
-											.filter((s) => s.enabled)
-											.map((s) => (
-												<option key={s.id} value={s.id}>
-													{
-														["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][
-															s.weekday
-														]
-													}{" "}
-													at {s.time}
-												</option>
-											))}
-									</Select>
+										className="text-xs font-mono"
+									/>
 								</Field>
+
+								{slots && slots.length > 0 && (
+									<Field
+										label="Recurring Weekly Slot"
+										htmlFor="post-slot-picker"
+									>
+										<Select
+											id="post-slot-picker"
+											disabled={isReadOnly}
+											onChange={(e) => {
+												// Helper to set datetime relative to selected weekday/time
+												const val = e.target.value;
+												if (!val) {
+													setCustomDate("");
+												}
+											}}
+										>
+											<option value="">Next available free slot</option>
+											{slots
+												.filter((s) => s.enabled)
+												.map((s) => (
+													<option key={s.id} value={s.id}>
+														{
+															["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][
+																s.weekday
+															]
+														}{" "}
+														at {s.time}
+													</option>
+												))}
+										</Select>
+									</Field>
+								)}
+							</div>
+
+							{customDate && !isReadOnly && (
+								<Button
+									variant="ghost"
+									size="sm"
+									onClick={() => setCustomDate("")}
+									className="text-xs text-faint"
+								>
+									Clear custom time (revert to queue)
+								</Button>
 							)}
 						</div>
-
-						{customDate && !isReadOnly && (
-							<Button
-								variant="ghost"
-								size="sm"
-								onClick={() => setCustomDate("")}
-								className="text-xs text-faint"
-							>
-								Clear custom time (revert to queue)
-							</Button>
-						)}
-					</div>
+					)}
 				</div>
 
 				{/* Right column: Instagram Style Preview */}

@@ -11,8 +11,10 @@ import { db } from "@/lib/db";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { conflict, notFound, unprocessable } from "@/lib/http/errors";
 import { instagramPublish } from "@/lib/jobs/definitions/instagram-publish";
+import { instagramRender } from "@/lib/jobs/definitions/instagram-render";
 import { enqueue } from "@/lib/jobs/queue";
 import { renderCaption } from "@/lib/posts/caption";
+import { headObject, instagramSlideshowKey, presignGet } from "@/lib/s3";
 
 /**
  * A Postgres serialization failure. With the pg driver adapter Prisma does not
@@ -63,7 +65,38 @@ async function runSerializable<T>(
 	}
 }
 
+async function resolveHardSet(
+	tx: Prisma.TransactionClient,
+	ids: string[],
+	allowCover: boolean,
+): Promise<string[]> {
+	const members = await tx.meme.findMany({
+		where: { id: { in: ids }, hardSetId: { not: null } },
+		select: { hardSetId: true, hardSetPosition: true },
+	});
+	if (!members.length) return ids;
+	const set = await tx.hardSet.findUniqueOrThrow({
+		where: { id: members[0]?.hardSetId ?? "" },
+		include: {
+			members: { select: { id: true }, orderBy: { hardSetPosition: "asc" } },
+		},
+	});
+	if (!set.readyAt || set.members.length !== set.panelCount) {
+		throw unprocessable("Wait for all hard set panels to finish importing");
+	}
+	const ordered = set.members.map((member) => member.id);
+	const whole =
+		ordered.length === ids.length &&
+		ordered.every((id, index) => id === ids[index]);
+	if (whole || (allowCover && ids.length === 1 && ids[0] === ordered[0]))
+		return ordered;
+	throw unprocessable(
+		"A hard set must be posted on its own, with all panels in their saved order",
+	);
+}
+
 export type CreatePostInput = {
+	slideshow?: { secondsPerPanel: number; finishInInstagram: boolean };
 	memeIds: string[];
 	caption?: string;
 	accountId?: string | null;
@@ -83,12 +116,20 @@ export async function createPost(
 	input: CreatePostInput,
 	viewerId?: string,
 ): Promise<PostDetailDto> {
-	const { memeIds, accountId, scheduledAt, status = "draft" } = input;
+	const { accountId, scheduledAt, status = "draft", slideshow } = input;
+	if (slideshow?.finishInInstagram && (status === "queued" || scheduledAt)) {
+		throw unprocessable("Finish this Reel in Instagram");
+	}
 
 	return runSerializable(async (tx) => {
-		// 1. Validate memes (1-10, all approved)
-		if (memeIds.length < 1 || memeIds.length > 10) {
-			throw unprocessable("A post must contain between 1 and 10 memes");
+		const memeIds = await resolveHardSet(tx, input.memeIds, true);
+		const maxPanels = slideshow ? 20 : 10;
+		if (memeIds.length < (slideshow ? 2 : 1) || memeIds.length > maxPanels) {
+			throw unprocessable(
+				slideshow
+					? "A slideshow needs 2 to 20 panels"
+					: "A carousel fits up to 10 panels. Create a slideshow for a longer set.",
+			);
 		}
 
 		const memes = await tx.meme.findMany({
@@ -138,7 +179,10 @@ export async function createPost(
 				: (firstMeme?.captionDraft ?? "");
 
 		// 5. Kind
-		const kind = memeIds.length > 1 ? "carousel" : "image";
+		if (slideshow && !memes.every((meme) => meme.hardSetId)) {
+			throw unprocessable("Create a slideshow from a hard set");
+		}
+		const kind = slideshow ? "reel" : memeIds.length > 1 ? "carousel" : "image";
 
 		// 6. Queue position for unscheduled queued posts
 		let queuePosition: number | null = null;
@@ -155,6 +199,8 @@ export async function createPost(
 		const post = await tx.post.create({
 			data: {
 				kind,
+				slideSeconds: slideshow?.secondsPerPanel,
+				finishInInstagram: slideshow?.finishInInstagram,
 				status,
 				caption: finalCaption,
 				accountId: accountId ?? null,
@@ -206,6 +252,12 @@ export async function patchPost(
 			throw conflict("Cannot edit a post once publishing or published");
 		}
 
+		if (
+			post.finishInInstagram &&
+			(input.status === "queued" || input.scheduledAt)
+		) {
+			throw conflict("Finish this Reel in Instagram");
+		}
 		const dataToUpdate: Prisma.PostUpdateInput = {};
 
 		if (input.caption !== undefined) {
@@ -266,7 +318,26 @@ export async function patchPost(
 
 		// If memeIds is provided, replace the items in order
 		if (input.memeIds !== undefined) {
-			const { memeIds } = input;
+			if (post.kind === "reel")
+				throw unprocessable(
+					"The panels of a Reel cannot be replaced or reordered",
+				);
+			const memeIds = await resolveHardSet(tx, input.memeIds, false);
+			const previous = [...post.items]
+				.sort((a, b) => a.position - b.position)
+				.map((item) => item.memeId);
+			const hasHardSet = await tx.meme.count({
+				where: { id: { in: previous }, hardSetId: { not: null } },
+			});
+			if (
+				hasHardSet &&
+				(previous.length !== memeIds.length ||
+					previous.some((id, index) => id !== memeIds[index]))
+			) {
+				throw unprocessable(
+					"The panels of a hard set cannot be replaced or reordered",
+				);
+			}
 			if (memeIds.length < 1 || memeIds.length > 10) {
 				throw unprocessable("A post must contain between 1 and 10 memes");
 			}
@@ -395,6 +466,8 @@ export async function publishNow(
 	if (!post) {
 		throw notFound("Post not found");
 	}
+
+	if (post.finishInInstagram) throw conflict("Finish this Reel in Instagram");
 
 	// queued or draft -> queued with scheduledAt = now, enqueue instagram.publish; 409 otherwise
 	if (post.status !== "draft" && post.status !== "queued") {
@@ -531,6 +604,14 @@ export async function listPosts(query: ListPostsQuery): Promise<{
 			id: p.id,
 			accountId: p.accountId,
 			kind: p.kind,
+			...(p.kind === "reel"
+				? {
+						slideshow: {
+							secondsPerPanel: p.slideSeconds ?? 4,
+							finishInInstagram: p.finishInInstagram,
+						},
+					}
+				: {}),
 			status: p.status,
 			caption: p.caption,
 			queuePosition: p.queuePosition,
@@ -658,10 +739,60 @@ async function fetchPostDetail(
 		createdAt: post.createdAt.toISOString(),
 		updatedAt: post.updatedAt.toISOString(),
 		items: postItems,
+		...(post.items.some((item) => item.meme.hardSetId)
+			? { hardSet: true }
+			: {}),
+		...(post.kind === "reel"
+			? {
+					slideshow: {
+						secondsPerPanel: post.slideSeconds ?? 4,
+						finishInInstagram: post.finishInInstagram,
+					},
+				}
+			: {}),
 		attempts: post.attempts,
 		igMediaId: post.igMediaId,
 		renderedCaption,
 		captionWarnings,
 		createdBy,
 	};
+}
+
+async function requireSlideshow(id: string): Promise<string> {
+	const post = await db().post.findUnique({
+		where: { id },
+		select: { kind: true, status: true },
+	});
+	if (post?.kind !== "reel" || post.status === "cancelled")
+		throw notFound("Slideshow not found");
+	return instagramSlideshowKey(id);
+}
+
+export async function requestSlideshow(
+	id: string,
+	viewerId: string,
+): Promise<void> {
+	const key = await requireSlideshow(id);
+	if (await headObject(key)) return;
+	const job = await enqueue(
+		instagramRender,
+		{ postId: id },
+		{ singletonKey: id, singletonSeconds: 30 },
+	);
+	if (job)
+		await audit({
+			actorId: viewerId,
+			action: "post.render-slideshow",
+			subjectType: "post",
+			subjectId: id,
+		});
+}
+
+export async function slideshowUrl(id: string, download: boolean) {
+	const key = await requireSlideshow(id);
+	if (!(await headObject(key))) return null;
+	return presignGet(key, {
+		expiresIn: 300,
+		...(download ? { downloadAs: "jester-slideshow.mp4" } : {}),
+	});
 }

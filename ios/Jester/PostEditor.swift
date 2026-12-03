@@ -26,7 +26,7 @@ struct PostEditor: View {
                     if let latest { conflict(latest, original: original, edits: edits) }
                     images(original, edits: edits)
                     caption(original, edits: edits)
-                    if original.status == .draft {
+                    if original.status == .draft && original.slideshow?.finishInInstagram != true {
                         schedule(original, edits: edits)
                     }
                     if original.canEdit {
@@ -124,7 +124,7 @@ struct PostEditor: View {
                 }
             }
             if post.canEdit {
-                Button("Choose Memes", systemImage: "photo.on.rectangle") { picker = true }.disabled(!canChange)
+                Button("Choose Memes", systemImage: "photo.on.rectangle") { picker = true }.disabled(!canChange || post.hardSet == true)
             }
         }
     }
@@ -137,7 +137,7 @@ struct PostEditor: View {
         .labelStyle(.iconOnly)
         .frame(minWidth: 44, minHeight: 44)
         .accessibilityLabel("\(offset < 0 ? "Move earlier" : "Move later"), \(meme.title)")
-        .disabled(!canChange || !(0..<count).contains(index + offset))
+        .disabled(!canChange || original?.hardSet == true || !(0..<count).contains(index + offset))
     }
 
     @ViewBuilder

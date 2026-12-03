@@ -319,6 +319,23 @@ export function createGraphClient(options: GraphClientOptions = {}) {
 			return { id: data.id };
 		},
 
+		async createReelContainer(params: {
+			igUserId: string;
+			token: string;
+			videoUrl: string;
+			caption: string;
+		}): Promise<{ id: string }> {
+			return post<{ id: string }>(
+				`${params.igUserId}/media`,
+				{
+					media_type: "REELS",
+					video_url: params.videoUrl,
+					caption: params.caption,
+				},
+				params.token,
+			);
+		},
+
 		/**
 		 * Create a carousel parent container.
 		 * POST /{ig-user-id}/media {media_type: "CAROUSEL", children, caption}

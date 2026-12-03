@@ -92,6 +92,7 @@ enum DeletionStatus {
 enum PostKind {
   image
   carousel
+  reel
 }
 
 enum PostStatus {
@@ -172,57 +173,61 @@ model ImmichAsset {
 }
 
 model Meme {
-  id              String     @id @default(uuid(7)) @db.Uuid
+  id              String                   @id @default(uuid(7)) @db.Uuid
   source          MemeSource
-  status          MemeStatus @default(inbox)
-  contentType     String     @map("content_type")
+  status          MemeStatus               @default(inbox)
+  contentType     String                   @map("content_type")
   size            Int
   width           Int?
   height          Int?
-  sha256          String     @unique // hex
+  sha256          String                   @unique // hex
   dhash           String? // 16 hex chars (64-bit difference hash)
   blurhash        String?
-  takenAt         DateTime?  @map("taken_at")
-  ocrText         String?    @map("ocr_text")
+  takenAt         DateTime?                @map("taken_at")
+  ocrText         String?                  @map("ocr_text")
   description     String?
-  altText         String?    @map("alt_text")
+  altText         String?                  @map("alt_text")
   template        String?
   language        String?
   era             String?
   postability     Int? // 0-100
-  captionDraft    String?    @map("caption_draft")
-  hashtags        String[]   @default([])
+  captionDraft    String?                  @map("caption_draft")
+  hashtags        String[]                 @default([])
   /// {nsfw, politics, slurs, personalData, notes}
   sensitivity     Json?
   /// {lowRes, heavyCompression, cropped, watermark}
   quality         Json?
   rating          Int? // 1-5
   notes           String?
-  duplicateOfId   String?    @map("duplicate_of_id") @db.Uuid
-  attributionId   String?    @unique @map("attribution_id") @db.Uuid
-  creditText      String?    @map("credit_text")
-  renditionsReady Boolean    @default(false) @map("renditions_ready")
+  duplicateOfId   String?                  @map("duplicate_of_id") @db.Uuid
+  attributionId   String?                  @unique @map("attribution_id") @db.Uuid
+  creditText      String?                  @map("credit_text")
+  renditionsReady Boolean                  @default(false) @map("renditions_ready")
   /// AI-filled fields the user has edited; analysis never overwrites these.
-  userEdited      String[]   @default([]) @map("user_edited")
+  userEdited      String[]                 @default([]) @map("user_edited")
   /// Generated column (see the init migration): weighted tsvector over
   /// template, description, ocr_text, alt_text. Query with raw SQL only.
   search          Unsupported("tsvector")?
-  approvedById    String?    @map("approved_by_id") @db.Uuid
-  approvedAt      DateTime?  @map("approved_at")
-  createdAt       DateTime   @default(now()) @map("created_at")
-  updatedAt       DateTime   @default(now()) @updatedAt @map("updated_at")
+  approvedById    String?                  @map("approved_by_id") @db.Uuid
+  approvedAt      DateTime?                @map("approved_at")
+  createdAt       DateTime                 @default(now()) @map("created_at")
+  updatedAt       DateTime                 @default(now()) @updatedAt @map("updated_at")
 
-  duplicateOf Meme?                  @relation("Duplicates", fields: [duplicateOfId], references: [id], onDelete: SetNull)
-  duplicates  Meme[]                 @relation("Duplicates")
-  attribution AttributionCandidate?  @relation("ConfirmedAttribution", fields: [attributionId], references: [id], onDelete: SetNull)
-  candidates  AttributionCandidate[] @relation("Candidates")
-  immichAsset ImmichAsset?
-  tags        MemeTag[]
-  analyses    Analysis[]
-  postItems   PostItem[]
-  uploads     Upload[]
-  deletions   ImmichDeletion[]
+  duplicateOf     Meme?                  @relation("Duplicates", fields: [duplicateOfId], references: [id], onDelete: SetNull)
+  duplicates      Meme[]                 @relation("Duplicates")
+  attribution     AttributionCandidate?  @relation("ConfirmedAttribution", fields: [attributionId], references: [id], onDelete: SetNull)
+  candidates      AttributionCandidate[] @relation("Candidates")
+  immichAsset     ImmichAsset?
+  tags            MemeTag[]
+  analyses        Analysis[]
+  postItems       PostItem[]
+  uploads         Upload[]
+  deletions       ImmichDeletion[]
+  hardSetId       String?                @map("hard_set_id") @db.Uuid
+  hardSetPosition Int?                   @map("hard_set_position")
+  hardSet         HardSet?               @relation(fields: [hardSetId], references: [id], onDelete: Restrict)
 
+  @@unique([hardSetId, hardSetPosition])
   @@index([status, createdAt])
   @@index([postability])
   @@index([dhash])
@@ -294,6 +299,17 @@ model AttributionCandidate {
   @@map("attribution_candidates")
 }
 
+model HardSet {
+  id         String    @id @db.Uuid
+  uploaderId String    @map("uploader_id") @db.Uuid
+  panelCount Int       @map("panel_count")
+  readyAt    DateTime? @map("ready_at")
+  members    Meme[]
+  uploads    Upload[]
+
+  @@map("hard_sets")
+}
+
 model Upload {
   id          String       @id @default(uuid(7)) @db.Uuid
   uploaderId  String       @map("uploader_id") @db.Uuid
@@ -305,8 +321,12 @@ model Upload {
   createdAt   DateTime     @default(now()) @map("created_at")
   updatedAt   DateTime     @default(now()) @updatedAt @map("updated_at")
 
-  meme Meme? @relation(fields: [memeId], references: [id], onDelete: SetNull)
+  hardSetId       String?  @map("hard_set_id") @db.Uuid
+  hardSetPosition Int?     @map("hard_set_position")
+  hardSet         HardSet? @relation(fields: [hardSetId], references: [id], onDelete: Restrict)
+  meme            Meme?    @relation(fields: [memeId], references: [id], onDelete: SetNull)
 
+  @@unique([hardSetId, hardSetPosition])
   @@map("uploads")
 }
 
@@ -328,19 +348,19 @@ model ImmichDeletion {
 }
 
 model InstagramAccount {
-  id             String   @id @default(uuid(7)) @db.Uuid
-  igUserId       String   @unique @map("ig_user_id")
+  id             String    @id @default(uuid(7)) @db.Uuid
+  igUserId       String    @unique @map("ig_user_id")
   username       String
   /// lib/instagram/crypto encrypt(): base64(iv | tag | ciphertext), AES-256-GCM
-  accessTokenEnc String   @map("access_token_enc")
+  accessTokenEnc String    @map("access_token_enc")
   /// null = the token does not expire (system-user token, Unified Login)
   tokenExpiresAt DateTime? @map("token_expires_at")
   /// set when Meta rejects the token (error 190); cleared by reconnecting
-  needsReconnect Boolean  @default(false) @map("needs_reconnect")
-  connectedById  String?  @map("connected_by_id") @db.Uuid
-  isDefault      Boolean  @default(false) @map("is_default")
-  createdAt      DateTime @default(now()) @map("created_at")
-  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at")
+  needsReconnect Boolean   @default(false) @map("needs_reconnect")
+  connectedById  String?   @map("connected_by_id") @db.Uuid
+  isDefault      Boolean   @default(false) @map("is_default")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at")
 
   posts Post[]
   slots ScheduleSlot[]
@@ -349,26 +369,28 @@ model InstagramAccount {
 }
 
 model Post {
-  id            String     @id @default(uuid(7)) @db.Uuid
-  accountId     String?    @map("account_id") @db.Uuid // null: the default account at publish time
-  kind          PostKind
-  status        PostStatus @default(draft)
-  caption       String     @default("")
+  id                String     @id @default(uuid(7)) @db.Uuid
+  accountId         String?    @map("account_id") @db.Uuid // null: the default account at publish time
+  kind              PostKind
+  slideSeconds      Int?       @map("slide_seconds")
+  finishInInstagram Boolean    @default(false) @map("finish_in_instagram")
+  status            PostStatus @default(draft)
+  caption           String     @default("")
   /// Unscheduled queued posts are ordered by queuePosition, then createdAt.
-  queuePosition Int?       @map("queue_position")
-  scheduledAt   DateTime?  @map("scheduled_at")
-  slotId        String?    @map("slot_id") @db.Uuid
+  queuePosition     Int?       @map("queue_position")
+  scheduledAt       DateTime?  @map("scheduled_at")
+  slotId            String?    @map("slot_id") @db.Uuid
   /// Carousel: children first, parent last. Single image: one id.
-  containerIds  String[]   @default([]) @map("container_ids")
-  containerAt   DateTime?  @map("container_at")
-  igMediaId     String?    @map("ig_media_id")
-  permalink     String?
-  publishedAt   DateTime?  @map("published_at")
-  attempts      Int        @default(0)
-  error         String?
-  createdById   String?    @map("created_by_id") @db.Uuid
-  createdAt     DateTime   @default(now()) @map("created_at")
-  updatedAt     DateTime   @default(now()) @updatedAt @map("updated_at")
+  containerIds      String[]   @default([]) @map("container_ids")
+  containerAt       DateTime?  @map("container_at")
+  igMediaId         String?    @map("ig_media_id")
+  permalink         String?
+  publishedAt       DateTime?  @map("published_at")
+  attempts          Int        @default(0)
+  error             String?
+  createdById       String?    @map("created_by_id") @db.Uuid
+  createdAt         DateTime   @default(now()) @map("created_at")
+  updatedAt         DateTime   @default(now()) @updatedAt @map("updated_at")
 
   account InstagramAccount? @relation(fields: [accountId], references: [id], onDelete: SetNull)
   slot    ScheduleSlot?     @relation(fields: [slotId], references: [id], onDelete: SetNull)

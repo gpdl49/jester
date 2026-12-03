@@ -5,6 +5,12 @@ import { type PointerEvent, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import {
+	completeUpload,
+	createUpload,
+	uploadToPresignedUrl,
+	waitForPanelImport,
+} from "@/lib/client/media";
+import {
 	panelFilename,
 	type SplitPanel,
 	splitScreenshot,
@@ -16,6 +22,7 @@ import {
 	exportScreenshotPanel,
 	openScreenshot,
 } from "@/lib/media/edit/split-browser";
+import { MAX_HARD_SET_PANELS } from "@/lib/media/schema";
 
 type Screenshot = Awaited<ReturnType<typeof openScreenshot>>;
 type Source =
@@ -99,6 +106,9 @@ function SplitControls({
 	const [selected, setSelected] = useState(0);
 	const [zoom, setZoom] = useState<"width" | "whole" | "actual">("width");
 	const [busyPanel, setBusyPanel] = useState<number | null>(null);
+	const [saveId, setSaveId] = useState<string>();
+	const [saveState, setSaveState] = useState<"saving" | "saved" | "error">();
+	const [saveError, setSaveError] = useState("");
 	const [downloadError, setDownloadError] = useState<string | null>(null);
 	const viewport = useRef<HTMLDivElement>(null);
 	const photo = useRef<HTMLDivElement>(null);
@@ -127,6 +137,7 @@ function SplitControls({
 	}
 
 	function moveCut(index: number, requested: number, scrollToCut: boolean) {
+		if (saveId) return;
 		const min = (boundaries[index - 1]?.row ?? 0) + 1;
 		const max = (boundaries[index + 1]?.row ?? height) - 1;
 		const row = Math.min(max, Math.max(min, Math.round(requested)));
@@ -139,6 +150,7 @@ function SplitControls({
 	}
 
 	function addCut() {
+		if (saveId) return;
 		if (suggestedRow === null) return;
 		const index = boundaries.filter(({ row }) => row < suggestedRow).length;
 		setCuts([
@@ -151,6 +163,7 @@ function SplitControls({
 	}
 
 	function removeCut() {
+		if (saveId) return;
 		const index = Math.min(selected, boundaries.length - 2);
 		const remaining = cuts.filter((_, i) => i !== selected);
 		setSelected(Math.max(0, index));
@@ -164,6 +177,7 @@ function SplitControls({
 		index: number,
 		row: number,
 	) {
+		if (saveId) return;
 		if (event.button !== 0) return;
 		event.currentTarget.setPointerCapture(event.pointerId);
 		drag.current = {
@@ -183,6 +197,47 @@ function SplitControls({
 			active.row + ((event.clientY - active.startY) / renderedHeight) * height,
 			false,
 		);
+	}
+
+	async function saveSet() {
+		const id = saveId ?? crypto.randomUUID();
+		setSaveId(id);
+		setSaveState("saving");
+		try {
+			const uploads: string[] = [];
+			for (const [position, panel] of panels.entries()) {
+				const blob = await exportScreenshotPanel(image, panel);
+				const { upload, uploadUrl, uploadHeaders, hardSet } =
+					await createUpload({
+						contentType: blob.type,
+						size: blob.size,
+						hardSet: { id, position, count: panels.length },
+					});
+				if (
+					hardSet?.id !== id ||
+					hardSet.position !== position ||
+					hardSet.count !== panels.length
+				) {
+					throw new Error(
+						"This Jester server does not support grouped uploads yet.",
+					);
+				}
+				if (upload.status === "pending" || upload.status === "failed") {
+					await uploadToPresignedUrl(uploadUrl, uploadHeaders, blob);
+				}
+				if (upload.status !== "imported") {
+					await completeUpload(upload.id);
+					uploads.push(upload.id);
+				}
+			}
+			await Promise.all(uploads.map(waitForPanelImport));
+			setSaveState("saved");
+		} catch (error) {
+			setSaveError(
+				error instanceof Error ? error.message : "Try again to resume saving",
+			);
+			setSaveState("error");
+		}
 	}
 
 	async function download(index: number, panel: SplitPanel) {
@@ -349,6 +404,28 @@ function SplitControls({
 			) : (
 				<div className="space-y-2">
 					<h3 className="text-sm font-semibold">Parts ({panels.length})</h3>
+					<Button
+						size="sm"
+						variant="primary"
+						disabled={
+							panels.length > MAX_HARD_SET_PANELS ||
+							saveState === "saving" ||
+							saveState === "saved"
+						}
+						onClick={() => void saveSet()}
+					>
+						{saveState === "error" ? "Retry saving set" : "Save as hard set"}
+					</Button>
+					{saveState === "saving" && <p role="status">Uploading panels…</p>}
+					{saveState === "saved" && (
+						<p role="status">
+							The set will appear in the library when every panel has imported.
+						</p>
+					)}
+					{saveState === "error" && <p role="alert">{saveError}</p>}
+					{panels.length > MAX_HARD_SET_PANELS && (
+						<p>A set can contain up to {MAX_HARD_SET_PANELS} panels.</p>
+					)}
 					{downloadError && (
 						<p role="alert" className="text-sm text-danger">
 							{downloadError}

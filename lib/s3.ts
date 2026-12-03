@@ -60,6 +60,9 @@ export function memeKey(
 }
 
 export const uploadKey = (uploadId: string) => `uploads/${uploadId}`;
+export const instagramSlideshowKey = (postId: string) =>
+	`ig/${postId}/slideshow.mp4`;
+
 export const instagramKey = (postId: string, position: number) =>
 	`ig/${postId}/${position}.jpg`;
 
@@ -132,11 +135,19 @@ export async function presignPut(
 
 export async function presignGet(
 	key: string,
-	options: { expiresIn?: number } = {},
+	options: { expiresIn?: number; downloadAs?: string } = {},
 ): Promise<string> {
 	return getSignedUrl(
 		s3(),
-		new GetObjectCommand({ Bucket: bucket(), Key: key }),
+		new GetObjectCommand({
+			Bucket: bucket(),
+			Key: key,
+			...(options.downloadAs
+				? {
+						ResponseContentDisposition: `attachment; filename="${options.downloadAs}"`,
+					}
+				: {}),
+		}),
 		{
 			expiresIn: options.expiresIn ?? DOWNLOAD_URL_TTL_SECONDS,
 		},
