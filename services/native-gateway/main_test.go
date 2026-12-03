@@ -208,11 +208,15 @@ func TestGateway(t *testing.T) {
 	}
 
 	issuerMode.Store("")
+	for _, path := range []string{"/api/uploads", "/api/uploads/" + postID + "/complete"} {
+		assertAPIError(t, request(http.MethodPost, path, testHost), 401)
+	}
 	before := userInfoCalls.Load()
 	for _, tc := range []struct{ method, path string }{
 		{"GET", "/api/me"}, {"GET", "/api/memes?status=approved&limit=20&cursor=abc&q=a%2Bb"},
 		{"GET", "/api/posts?status=queued"}, {"POST", "/api/posts"}, {"GET", "/api/posts/" + postID},
 		{"PATCH", "/api/posts/" + postID}, {"POST", "/api/posts/reorder"}, {"GET", "/api/schedule/preview?days=14"},
+		{"POST", "/api/uploads"}, {"POST", "/api/uploads/" + postID + "/complete"},
 	} {
 		w := request(tc.method, tc.path, testHost, "Bearer "+member)
 		if w.Code != 204 || w.Header().Get("Set-Cookie") != "" {
@@ -245,7 +249,7 @@ func TestGateway(t *testing.T) {
 
 	w := request("GET", mediaPath, testHost, "Bearer "+admin)
 	if w.Code != 302 || w.Header().Get("Location") != location || w.Header().Get("Cache-Control") != "private, max-age=300" ||
-		storageCalls.Load() != 0 || userInfoCalls.Load()-before != 9 {
+		storageCalls.Load() != 0 || userInfoCalls.Load()-before != 11 {
 		t.Fatal("did not preserve protected media redirect or verify UserInfo per request")
 	}
 	observedMu.Lock()
@@ -266,7 +270,7 @@ func TestGateway(t *testing.T) {
 	before = userInfoCalls.Load()
 	for _, path := range []string{
 		"/", "/oauth2/callback", "/oauth2/sign_out", "/api/instagram/connect", "/api/instagram/callback",
-		"/api/instagram/accounts", "/api/healthz", "/api/uploads", "/api/me/", "/api/%6de", "/api//me",
+		"/api/instagram/accounts", "/api/healthz", "/api/uploads/" + postID, "/api/me/", "/api/%6de", "/api//me",
 		"/api/posts/not-a-uuid", "/api/posts/" + postID + "/publish-now",
 		"/api/memes/" + postID + "/media/display", "/api/memes/" + postID + "/media/original",
 	} {
@@ -277,7 +281,13 @@ func TestGateway(t *testing.T) {
 	assertAPIError(t, request("DELETE", "/api/posts/"+postID, testHost, "Bearer "+admin), 405)
 	assertAPIError(t, request("GET", "/api/posts/reorder", testHost, "Bearer "+admin), 405)
 	assertAPIError(t, request("PUT", "/api/schedule/preview", testHost, "Bearer "+admin), 405)
-	if userInfoCalls.Load() != before || upstreamCalls.Load() != 9 {
+	assertAPIError(t, request("GET", "/api/uploads", testHost, "Bearer "+admin), 405)
+	assertAPIError(t, request("GET", "/api/uploads/"+postID+"/complete", testHost, "Bearer "+admin), 405)
+	assertAPIError(t, request("PUT", "/api/uploads/"+postID+"/complete", testHost, "Bearer "+admin), 405)
+	for _, path := range []string{"/api/uploads/" + postID, "/api/uploads/not-a-uuid/complete", "/api/uploads/" + postID + "/complete/"} {
+		assertAPIError(t, request(http.MethodPost, path, testHost, "Bearer "+admin), 404)
+	}
+	if userInfoCalls.Load() != before || upstreamCalls.Load() != 11 {
 		t.Fatal("out-of-scope request reached UserInfo or Jester")
 	}
 

@@ -22,6 +22,7 @@ const uuid = `[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-
 var (
 	postPath        = regexp.MustCompile(`^/api/posts/` + uuid + `$`)
 	thumbPath       = regexp.MustCompile(`^/api/memes/` + uuid + `/media/thumb$`)
+	uploadDonePath  = regexp.MustCompile(`^/api/uploads/` + uuid + `/complete$`)
 	clientIDPattern = regexp.MustCompile(`^[0-9]+$`)
 )
 
@@ -31,7 +32,7 @@ func allowedMethods(path string) []string {
 		return []string{http.MethodGet}
 	case "/api/posts":
 		return []string{http.MethodGet, http.MethodPost}
-	case "/api/posts/reorder":
+	case "/api/posts/reorder", "/api/uploads":
 		return []string{http.MethodPost}
 	}
 	if postPath.MatchString(path) {
@@ -39,6 +40,9 @@ func allowedMethods(path string) []string {
 	}
 	if thumbPath.MatchString(path) {
 		return []string{http.MethodGet}
+	}
+	if uploadDonePath.MatchString(path) {
+		return []string{http.MethodPost}
 	}
 	return nil
 }
