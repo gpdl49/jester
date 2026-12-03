@@ -1,0 +1,145 @@
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Verify an unsigned archive or upload to internal TestFlight
+        type: choice
+        options:
+          - verify
+          - upload
+        default: verify
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
+jobs:
+  native:
+    name: Native release checks
+    if: github.repository == 'gpdl49/jester' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - name: Check upload is enabled
+        if: inputs.mode == 'upload' && vars.IOS_TESTFLIGHT_UPLOAD_ENABLED != 'true'
+        run: |
+          echo "::error::TestFlight uploads are disabled. See docs/ios/setup.md."
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Show Xcode and SDK versions
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
+
+      - name: Test archive verification
+        run: python3 ios/release/test-verify-archive.py
+
+      - name: Test iPhone and iPad simulators
+        run: |
+          xcodebuild test -project ios/Jester.xcodeproj -scheme Jester \
+            -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' \
+            -destination 'platform=iOS Simulator,name=iPad Pro 13-inch (M5),OS=27.2' \
+            -derivedDataPath "$RUNNER_TEMP/JesterSimulator" \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -quiet
+
+      - name: Verify unsigned Release archive
+        if: inputs.mode == 'verify'
+        env:
+          IOS_DEVELOPMENT_TEAM: ""
+          IOS_OIDC_CLIENT_ID: ""
+        run: |
+          bash ios/release/archive.sh "$RUNNER_TEMP/Jester.xcarchive" "$GITHUB_RUN_NUMBER" |
+            tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+
+  upload:
+    name: Upload to internal TestFlight
+    needs: native
+    if: github.repository == 'gpdl49/jester' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'upload' && vars.IOS_TESTFLIGHT_UPLOAD_ENABLED == 'true'
+    environment: ios-testflight
+    runs-on: xcode-27
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    concurrency:
+      group: ios-testflight-upload
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Archive and verify Release for distribution
+        env:
+          IOS_DEVELOPMENT_TEAM: ${{ vars.IOS_DEVELOPMENT_TEAM }}
+          IOS_OIDC_CLIENT_ID: ${{ vars.IOS_OIDC_CLIENT_ID }}
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 ]] || {
+            echo "::error::Dispatch a new run to allocate a new TestFlight build number."
+            exit 1
+          }
+          : "${IOS_DEVELOPMENT_TEAM:?Set the ios-testflight environment variable IOS_DEVELOPMENT_TEAM}"
+          : "${IOS_OIDC_CLIENT_ID:?Set the ios-testflight environment variable IOS_OIDC_CLIENT_ID}"
+          bash ios/release/archive.sh "$RUNNER_TEMP/Jester.xcarchive" "$GITHUB_RUN_NUMBER" |
+            tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+
+      - name: Check upload order
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/ios-testflight.yaml/runs?branch=main&event=workflow_dispatch&per_page=1" \
+            --jq '.workflow_runs[0].id')
+          [[ "$latest" == "$GITHUB_RUN_ID" ]] || {
+            echo "::error::A newer main dispatch exists. Use a fresh dispatch for the next upload."
+            exit 1
+          }
+
+      - name: Export with automatic cloud signing and upload
+        env:
+          IOS_DEVELOPMENT_TEAM: ${{ vars.IOS_DEVELOPMENT_TEAM }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          : "${ASC_KEY_ID:?Set the ios-testflight environment secret ASC_KEY_ID}"
+          : "${ASC_ISSUER_ID:?Set the ios-testflight environment secret ASC_ISSUER_ID}"
+          : "${ASC_KEY_P8:?Set the ios-testflight environment secret ASC_KEY_P8}"
+          umask 077
+          key_path="$RUNNER_TEMP/Jester-AuthKey.p8"
+          trap 'rm -f "$key_path"' EXIT
+          printf '%s\n' "$ASC_KEY_P8" > "$key_path"
+          unset ASC_KEY_P8
+          options="$RUNNER_TEMP/Jester-ExportOptions.plist"
+          cp ios/ExportOptions.plist "$options"
+          plutil -insert teamID -string "$IOS_DEVELOPMENT_TEAM" "$options"
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Jester.xcarchive" \
+            -exportOptionsPlist "$options" \
+            -exportPath "$RUNNER_TEMP/JesterExport" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$key_path" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            -quiet
+
+      - name: Clean up App Store Connect key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/Jester-AuthKey.p8"
+
+      - name: Record upload
+        run: printf 'Uploaded build %s to internal TestFlight. Check App Store Connect for processing status.\n' "$GITHUB_RUN_NUMBER" >> "$GITHUB_STEP_SUMMARY"
