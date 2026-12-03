@@ -41,6 +41,9 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           xcrun --sdk iphonesimulator --show-sdk-version
 
+      - name: Test archive verification
+        run: python3 ios/release/test-verify-archive.py
+
       - name: Test iPhone and iPad simulators
         run: |
           xcodebuild test -project ios/Jester.xcodeproj -scheme Jester \
@@ -49,21 +52,11 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/JesterSimulator" \
             -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -quiet
 
-      - name: Archive unsigned Release for iOS devices
+      - name: Archive and verify unsigned Release for iOS devices
+        env:
+          IOS_DEVELOPMENT_TEAM: ""
+          IOS_OIDC_CLIENT_ID: ""
         run: |
-          xcodebuild archive -project ios/Jester.xcodeproj -scheme Jester \
-            -configuration Release -destination 'generic/platform=iOS' \
-            -derivedDataPath "$RUNNER_TEMP/JesterDevice" \
-            -archivePath "$RUNNER_TEMP/Jester.xcarchive" CODE_SIGNING_ALLOWED=NO -quiet
-
-          info="$RUNNER_TEMP/Jester.xcarchive/Products/Applications/Jester.app/Info.plist"
-          sdk=$(plutil -extract DTSDKName raw -expect string -o - "$info")
-          bundle=$(plutil -extract CFBundleIdentifier raw -expect string -o - "$info")
-          minimum=$(plutil -extract MinimumOSVersion raw -expect string -o - "$info")
-          family=$(plutil -extract UIDeviceFamily json -expect array -o - "$info")
-          printf 'Archive SDK %s, bundle %s, minimum OS %s, device families %s\n' \
-            "$sdk" "$bundle" "$minimum" "$family"
-          test "$sdk" = iphoneos27.2
-          test "$bundle" = xyz.vidur.jester
-          test "$minimum" = 17.0
-          test "$family" = '[1,2]'
+          bash ios/release/archive.sh "$RUNNER_TEMP/Jester.xcarchive" "$GITHUB_RUN_NUMBER" |
+            tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash

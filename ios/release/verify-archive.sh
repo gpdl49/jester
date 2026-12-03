@@ -26,16 +26,22 @@ check_field MinimumOSVersion string raw 17.0
 check_field UIDeviceFamily array json '[1,2]'
 check_field JesterOIDCClientID string raw "$client_id"
 
-if [[ -n "$client_id" ]]; then
-  check_field CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName string raw AppIcon
-  if [[ ! -s "$app/Assets.car" ]]; then
-    echo "Archive is missing the compiled Jester AppIcon" >&2
-    exit 1
-  fi
-  if ! plutil -extract ITSAppUsesNonExemptEncryption raw -expect bool -o - "$info" >/dev/null 2>&1; then
-    echo "Archive is missing the reviewed export compliance declaration" >&2
-    exit 1
-  fi
+check_field ITSAppUsesNonExemptEncryption bool raw false
+check_field CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName string raw AppIcon
+check_field 'CFBundleIcons~ipad.CFBundlePrimaryIcon.CFBundleIconName' string raw AppIcon
+
+# The catalog must hold an opaque 1024-pixel AppIcon rendition for iPhone and iPad.
+idioms=$(xcrun assetutil --info "$app/Assets.car" 2>/dev/null | python3 -c '
+import json, sys
+print(" ".join(sorted({
+    entry.get("Idiom") for entry in json.load(sys.stdin)
+    if entry.get("Name") == "AppIcon" and entry.get("AssetType") == "Icon Image"
+    and entry.get("PixelWidth") == 1024 and entry.get("Opaque") is True
+} & {"pad", "phone"})))
+' 2>/dev/null) || idioms=""
+if [[ "$idioms" != "pad phone" ]]; then
+  echo "Archive is missing the compiled Jester AppIcon" >&2
+  exit 1
 fi
 
-printf 'Verified unsigned Jester %s (%s) with iOS SDK 27.2 for iPhone and iPad on iOS/iPadOS 17.0 or later.\n' "$version" "$build"
+printf 'Verified unsigned Jester %s (%s) with iOS SDK 27.2, AppIcon and export compliance declaration for iPhone and iPad on iOS/iPadOS 17.0 or later.\n' "$version" "$build"

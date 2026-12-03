@@ -4,9 +4,10 @@ The **iOS TestFlight** workflow runs by manual dispatch on `main` in
 `gpdl49/jester`. Its default **verify** mode runs the iPhone and iPad simulator
 tests and validates an unsigned Release device archive. Verification needs no
 App Store Connect access, Apple team, or Zitadel client ID. The separate
-**upload** mode requires successful simulator tests and an approved deployment
-to the `ios-testflight` environment. Pushes, pull requests, and tags never
-start the TestFlight workflow.
+**upload** mode runs only after successful simulator tests, when the
+repository upload switch is set, and uses the main-only `ios-testflight`
+environment for its credentials. Pushes, pull requests, and tags never start
+the TestFlight workflow.
 
 The workflow follows Wardrobe’s validated
 [Xcode 27.2 runner and export flow](https://github.com/gpdl49/wardrobe/blob/8c30488/.github/workflows/ios.yaml)
@@ -28,16 +29,17 @@ python3 ios/release/test-verify-archive.py
 ```
 
 The archive check verifies the SDK, bundle ID and display name, deployment
-target, device families, version and build number, and the empty client ID.
-The Actions summary records the archived version and build number. Upload
-mode also checks the configured client ID, compiled AppIcon and export
-compliance declaration.
+target, device families, version and build number, and the client ID: empty
+for verification, the configured value for upload. It also requires the
+`AppIcon` compiled into `Assets.car` as an opaque 1024-pixel rendition for
+iPhone and iPad, and `ITSAppUsesNonExemptEncryption` set to Boolean `false`.
+The Actions summary records the archived version and build number.
 
 ## Before enabling the first upload
 
 Wait for separate authorization before making Apple account changes,
-provisioning credentials or uploading. Complete the following before
-approving the deployment.
+provisioning credentials or uploading. Complete the following before setting
+the upload switch.
 
 1. **Native sign-in and gateway.** Land the Swift auth changes and align the
    Homestacks and Jester contracts. Provision the Zitadel `jester-ios` public
@@ -47,22 +49,20 @@ approving the deployment.
    audience, active access-token identity and Jester roles. Confirm native
    `GET /api/me` access for members and admins and rejection for accounts
    without a Jester role. Check existing browser sign-in independently.
-2. **App icon.** Reuse the opaque blue background and white mark from
-   [Jester's 512px web icon](../../public/icons/icon-512.png). Re-render the
-   simple mark with crisp edges at 1024 × 1024 in an opaque sRGB PNG,
-   maintaining its proportions and padding. Add it as the universal iOS
-   image in `ios/Jester/Assets.xcassets/AppIcon.appiconset`. In a small
-   integration change coordinated with the auth work, add the catalog to the
-   Jester target and set `ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon` in
-   Debug and Release. Verify the resulting device archive and review the
-   Home Screen icon on each device family.
-3. **Export compliance.** Review the encryption used by the final app and its
-   dependencies against Apple’s
-   [export compliance guidance](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance/).
-   Record the reviewed answer as a Boolean
-   `ITSAppUsesNonExemptEncryption` in the app's Info.plist. If non-exempt
-   encryption is used, complete the applicable App Store Connect
-   documentation before distributing the build.
+2. **App icon.** The universal iOS icon in
+   `ios/Jester/Assets.xcassets/AppIcon.appiconset` is an opaque 1024 × 1024
+   sRGB PNG. [AppIcon.svg](../../ios/AppIcon.svg) redraws the blue
+   background and white mark of
+   [Jester's 512px web icon](../../public/icons/icon-512.png) at the same
+   proportions. The Jester target compiles the catalog with
+   `ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon` in Debug and Release.
+   Review the Home Screen icon on each device family during physical-device
+   acceptance.
+3. **Export compliance.** The reviewed answer is recorded in the app's
+   Info.plist as Boolean `ITSAppUsesNonExemptEncryption` `false`, so App
+   Store Connect does not ask for each build. Review it again against Apple’s
+   [export compliance guidance](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance/)
+   before adding encryption to the app or its dependencies.
 4. **App registration.** Confirm the intended Apple Developer team. Register
    explicit App ID `xyz.vidur.jester` in Certificates, Identifiers & Profiles.
    Create a separate iOS app record in App Store Connect with that bundle ID,
@@ -75,8 +75,10 @@ approving the deployment.
 
 ## Configure GitHub for upload
 
-Create the `ios-testflight` GitHub environment, restrict its deployment branch
-to `main`, and configure required reviewers before adding credentials. Use a
+The `ios-testflight` GitHub environment restricts deployments to `main` and
+holds the upload credentials. It has no required reviewers: the manual
+dispatch in **upload** mode and the repository upload switch gate each
+upload. Use a
 dedicated App Store Connect **team** API key for Jester CI with the Admin role
 used by Wardrobe for cloud-managed distribution signing. Enter key values
 through GitHub’s environment secret controls. Keep the key in approved
@@ -89,7 +91,7 @@ credential storage.
 | `ios-testflight` | Secret | `ASC_KEY_P8` | Full private key file, including the PEM headers |
 | `ios-testflight` | Variable | `IOS_DEVELOPMENT_TEAM` | Confirmed Apple Developer team ID |
 | `ios-testflight` | Variable | `IOS_OIDC_CLIENT_ID` | Public client ID from the provisioned `jester-ios` app |
-| Repository Actions | Variable | `IOS_TESTFLIGHT_UPLOAD_ENABLED` | Set to `true` only after the prerequisites and environment protections are in place |
+| Repository Actions | Variable | `IOS_TESTFLIGHT_UPLOAD_ENABLED` | Set to `true` only after the prerequisites are complete |
 
 The archive passes the team and public client ID into Xcode. Export uses
 automatic cloud signing and `-allowProvisioningUpdates`, which can create or
@@ -102,9 +104,9 @@ environment and leave the repository upload switch unset until authorized.
 
 1. Run **verify** on `main`. Review the native test results and the unsigned
    archive summary.
-2. Run the workflow on `main` again in **upload** mode and approve the
-   environment deployment for that run. The upload job serializes exports
-   and accepts only the newest `main` dispatch. Wait for it to finish before
+2. Run the workflow on `main` again in **upload** mode. The upload job starts
+   once the native checks pass, without a deployment approval. It serializes
+   exports and accepts only the newest `main` dispatch. Wait for it to finish before
    dispatching another verification or upload. For a retry, start a new
    dispatch to allocate a new build number.
 3. Keep the marketing version in [Version.xcconfig](../../ios/Version.xcconfig).
