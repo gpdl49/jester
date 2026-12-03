@@ -51,10 +51,10 @@ the upload switch.
    without a Jester role. Check existing browser sign-in independently.
 2. **App icon.** The universal iOS icon in
    `ios/Jester/Assets.xcassets/AppIcon.appiconset` is an opaque 1024 × 1024
-   sRGB PNG. [AppIcon.svg](../../ios/AppIcon.svg) redraws the blue
-   background and white mark of
-   [Jester's 512px web icon](../../public/icons/icon-512.png) at the same
-   proportions. The Jester target compiles the catalog with
+   sRGB PNG of Jester's mark, a crimson and plum jester's cap with three
+   bells on marigold. [branding/icon.svg](../../branding/icon.svg) is the
+   single source for it and the web favicon and PWA icons;
+   `python3 branding/render-icons.py` re-renders every PNG. The Jester target compiles the catalog with
    `ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon` in Debug and Release.
    Review the Home Screen icon on each device family during physical-device
    acceptance.

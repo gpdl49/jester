@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">
+  <title>Jester</title>
+  <!-- Jester mark: a crimson and plum jester's cap with three bells on marigold. Full bleed for favicons, PWA icons and the iOS AppIcon. -->
+  <rect width="512" height="512" fill="#FFC233"/>
+  <defs>
+    <clipPath id="left"><rect width="256" height="512"/></clipPath>
+    <clipPath id="right"><rect x="256" width="256" height="512"/></clipPath>
+  </defs>
+  <g transform="translate(0 22)">
+    <path d="M142 340 C134 262 104 204 62 206 C128 186 194 224 216 274 C218 204 232 146 278 102 C266 160 284 222 296 274 C318 224 384 186 450 206 C408 204 378 262 370 340 Z" fill="#D62839" clip-path="url(#left)"/>
+    <path d="M142 340 C134 262 104 204 62 206 C128 186 194 224 216 274 C218 204 232 146 278 102 C266 160 284 222 296 274 C318 224 384 186 450 206 C408 204 378 262 370 340 Z" fill="#2B1640" clip-path="url(#right)"/>
+    <rect x="124" y="326" width="264" height="64" rx="22" fill="#2B1640"/>
+    <circle cx="66" cy="230" r="30" fill="#2B1640"/>
+    <circle cx="284" cy="100" r="30" fill="#2B1640"/>
+    <circle cx="446" cy="230" r="30" fill="#2B1640"/>
+  </g>
+</svg>

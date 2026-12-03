@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { BrandMark } from "@/components/brand-mark";
 import { BottomNav, MobileMenu, TopNav } from "@/components/nav";
 import { Providers } from "@/components/providers";
 import "./globals.css";
@@ -32,8 +33,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
 						<div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4">
 							<Link
 								href="/"
-								className="font-semibold tracking-tight text-fg text-lg"
+								className="flex items-center gap-2 font-semibold tracking-tight text-fg text-lg"
 							>
+								<BrandMark className="size-7 shrink-0" />
 								Jester
 							</Link>
 							<TopNav />
