@@ -5,6 +5,9 @@ import SwiftUI
 final class Workspace {
     let api: JesterAPI
     let timeZone: TimeZone
+    /// The signed-in user from `GET /api/me`; admin-only actions check `isAdmin`.
+    var viewer: Viewer?
+    var isAdmin: Bool { viewer?.isAdmin == true }
     var drafts: [Post] = []
     var queued: [Post] = []
     var queueError: String?
@@ -20,8 +23,9 @@ final class Workspace {
     private var queueGeneration = 0
     private var calendarGeneration = 0
 
-    init(api: JesterAPI) {
+    init(api: JesterAPI, viewer: Viewer? = nil) {
         self.api = api
+        self.viewer = viewer
         self.timeZone = api.session.schedulingTimeZone ?? .current
     }
 
@@ -88,6 +92,24 @@ final class Workspace {
         async let queue: Void = refreshQueue()
         async let calendar: Void = refreshCalendar()
         _ = await (queue, calendar)
+    }
+
+    func loadViewer() async {
+        guard viewer == nil else { return }
+        viewer = try? await api.me()
+    }
+
+    /// Creates a draft from approved memes and refreshes the queue. Callers
+    /// then open `.post(draft.id)`.
+    func createDraft(memeIDs: [String]) async throws -> Post {
+        do {
+            let draft = try await api.createDraft(memeIDs: memeIDs)
+            Task { await refreshAll() }
+            return draft
+        } catch {
+            if let error = error as? JesterError, error.requiresRefresh { await refreshQueue() }
+            throw error
+        }
     }
 
     func move(_ id: String, by offset: Int) async {

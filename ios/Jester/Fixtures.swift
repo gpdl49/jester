@@ -10,6 +10,17 @@ enum Fixture {
     static let queuedID = "00000000-0000-4000-8000-000000000012"
     static let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lQAAAABJRU5ErkJggg==")!
 
+    static let viewer = Viewer(id: "00000000-0000-4000-8000-0000000000aa", sub: "preview", email: "preview@example.invalid",
+                               username: "preview", groups: ["jester", "jester-admin"], isAdmin: true)
+
+    /// Each slice answers its own requests in `<Slice>/<Slice>FixtureRoutes.swift`
+    /// and returns nil for the rest. They run before the queue routes below,
+    /// so a slice may also replace one of those (Library owns `GET /api/memes`).
+    static func sliceRoutes() -> [any FixtureRoutes] {
+        [DashboardFixtureRoutes(), TriageFixtureRoutes(), LibraryFixtureRoutes(), MemeDetailFixtureRoutes(),
+         UploadFixtureRoutes(), ActivityFixtureRoutes()]
+    }
+
     struct Tokens: AccessTokenProviding {
         func accessToken(replacing rejectedToken: String?) async throws -> String { "preview" }
     }
@@ -52,6 +63,9 @@ enum Fixture {
     }
 
     actor PreviewTransport: HTTPTransport {
+        private let slices: [any FixtureRoutes]
+        init(slices: [any FixtureRoutes] = Fixture.sliceRoutes()) { self.slices = slices }
+
         private var posts: [[String: Any]] = [
             object(Data(post().utf8)),
             object(Data(post(queuedID, status: .queued, caption: "Lunch break").utf8))
@@ -59,6 +73,9 @@ enum Fixture {
         private var order = [queuedID]
 
         func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            for slice in slices {
+                if let reply = try await slice.respond(to: request) { return reply }
+            }
             let url = request.url!
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let method = request.httpMethod ?? "GET"
@@ -158,11 +175,24 @@ enum Fixture {
         Workspace(api: JesterAPI(
             session: JesterSession(origin: origin, mediaHost: "storage.example.invalid", tokens: Tokens(), schedulingTimeZone: TimeZone(identifier: "Asia/Kolkata")),
             transport: PreviewTransport()
-        ))
+        ), viewer: viewer)
     }
 }
 
-#Preview("iPhone queue") {
+/// In-memory routes for one slice's endpoints. Return nil for requests the
+/// slice does not handle. Use an actor when the routes keep state.
+protocol FixtureRoutes: Sendable {
+    func respond(to request: URLRequest) async throws -> (Data, HTTPURLResponse)?
+}
+
+extension FixtureRoutes {
+    /// Encodes a JSON object/array from `JSONSerialization` types.
+    func json(_ payload: Any, _ request: URLRequest, status: Int = 200) throws -> (Data, HTTPURLResponse) {
+        (try JSONSerialization.data(withJSONObject: payload), Fixture.reply(request, status: status).1)
+    }
+}
+
+#Preview("iPhone workspace") {
     WorkspaceView(workspace: Fixture.workspace())
         .environment(\.horizontalSizeClass, .compact)
 }
