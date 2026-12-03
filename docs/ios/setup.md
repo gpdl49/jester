@@ -17,8 +17,9 @@ Jester uses the `xcode-27` runner with the iOS 27.2 SDK, targets iOS and iPadOS
 
 The **iOS** and **iOS TestFlight** workflows pin the shared simulator tests
 and unsigned archive verification to a reviewed revision. GitHub displays
-the simulator job as **Native checks / Test iOS**. Jester's main ruleset
-requires the web **check** job.
+the simulator job as **Native checks / Test iOS**. The **iOS** workflow runs
+that job and unsigned archive verification independently. Jester's main
+ruleset requires the web **check** job.
 
 ## Verify the release
 
