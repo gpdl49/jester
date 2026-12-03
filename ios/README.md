@@ -9,7 +9,7 @@ xcodebuild -project ios/Jester.xcodeproj -scheme Jester \
 
 ## Build and CI
 
-The native workflow uses Xcode 27.2 with the iOS 27.2 SDK. It tests on iPhone 17 and iPad Pro 13-inch (M5) simulators running iOS 27.2, then builds an unsigned Release archive for iOS devices. [verify-archive.sh](release/verify-archive.sh) checks the archive metadata, the compiled `AppIcon` and the Boolean `false` export compliance declaration. The icon is rendered from [AppIcon.svg](AppIcon.svg), which redraws Jester's web icon. The SDK pin chooses the compiler and SDK. The 17.0 deployment target sets device eligibility. Runtime coverage on iOS/iPadOS 17 remains a release verification step.
+The native workflow uses Xcode 27.2 with the iOS 27.2 SDK. It tests on iPhone 17 and iPad Pro 13-inch (M5) simulators running iOS 27.2, then builds an unsigned Release archive for iOS devices. [verify-archive.sh](release/verify-archive.sh) checks the archive metadata, the compiled `AppIcon` and the Boolean `false` export compliance declaration. The icon is rendered from [branding/icon.svg](../branding/icon.svg), the same source as the web favicon and PWA icons, by `python3 branding/render-icons.py`. The SDK pin chooses the compiler and SDK. The 17.0 deployment target sets device eligibility. Runtime coverage on iOS/iPadOS 17 remains a release verification step.
 
 Native version settings live in [Version.xcconfig](Version.xcconfig). See [TestFlight setup](../docs/ios/setup.md) for distribution prerequisites.
 
