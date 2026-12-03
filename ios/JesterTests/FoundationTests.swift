@@ -65,4 +65,29 @@ final class FoundationTests: XCTestCase {
         XCTAssertEqual(WorkspacePage.primary.count + WorkspacePage.secondary.count, WorkspacePage.allCases.count)
         XCTAssertLessThanOrEqual(WorkspacePage.primary.count, 4, "iPhone shows four tabs plus More")
     }
+
+    @MainActor
+    func testFilteredRoutesOpenTheirPageAndRecordTheFilter() {
+        let workspace = Fixture.workspace()
+        XCTAssertEqual(Route.library(.inbox).page, .library)
+        XCTAssertEqual(Route.activity(.deletions).page, .activity)
+        XCTAssertEqual(Route.page(.queue).page, .queue)
+        XCTAssertNil(Route.post(Fixture.draftID).page)
+
+        Route.library(.archived).applyFilter(to: workspace)
+        Route.activity(.filter(.immich)).applyFilter(to: workspace)
+        XCTAssertEqual(workspace.libraryRequest, .archived)
+        XCTAssertEqual(workspace.activityRequest, .filter(.immich))
+
+        Route.page(.library).applyFilter(to: workspace)
+        XCTAssertEqual(workspace.libraryRequest, .archived, "a plain page route leaves a pending filter alone")
+    }
+
+    @MainActor
+    func testWorkspaceKeepsOneUploadQueue() {
+        let workspace = Fixture.workspace()
+        XCTAssertTrue(workspace.uploadQueue === workspace.uploadQueue)
+        XCTAssertTrue(UploadStore.queue(for: workspace) === workspace.uploadQueue)
+        XCTAssertFalse(Fixture.workspace().uploadQueue === workspace.uploadQueue)
+    }
 }

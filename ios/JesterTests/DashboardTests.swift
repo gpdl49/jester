@@ -135,7 +135,7 @@ final class DashboardTests: XCTestCase {
         let stages = FunnelStage.stages(for: stats)
         XCTAssertEqual(stages.map(\.count), [400, 85, 35, 31, 25])
         XCTAssertEqual(stages.map(\.percent), [100, 21, 9, 8, 6])
-        XCTAssertEqual(stages.map(\.route), [.page(.triage), .page(.triage), .page(.triage), .page(.library), .page(.activity)])
+        XCTAssertEqual(stages.map(\.route), [.page(.triage), .page(.triage), .page(.triage), .page(.library), .activity(.deletions)])
 
         XCTAssertEqual(DashboardStats().percentOfPrefiltered(5), 0)
     }
@@ -145,8 +145,8 @@ final class DashboardTests: XCTestCase {
                                    queuedPosts: 7, publishedPosts: 8)
         let tiles = DashboardTile.tiles(for: stats)
         XCTAssertEqual(tiles.map(\.value), [3, 4, 5, 7, 8, 6])
-        XCTAssertEqual(tiles.map(\.route), [.page(.triage), .page(.library), .page(.library),
-                                            .page(.queue), .page(.queue), .page(.library)])
+        XCTAssertEqual(tiles.map(\.route), [.page(.triage), .library(.inbox), .library(.approved),
+                                            .page(.queue), .page(.queue), .library(.archived)])
     }
 
     func testAISpendFraction() {

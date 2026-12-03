@@ -1,11 +1,15 @@
 # Jester for iPhone and iPad
 
-Open [Jester.xcodeproj](Jester.xcodeproj) in Xcode, select the shared **Jester** scheme and an iPhone or iPad simulator. The app targets iOS and iPadOS 17.0 or later to support older iPhones and iPads. It explicitly disables Mac Catalyst and Designed for iPhone/iPad on Mac. SwiftUI previews in `Jester/Fixtures.swift` use an in-memory transport. Add the `-fixture-workspace` launch argument to a Debug run to try scheduling flows in the simulator. Fixture writes last for that run. **Product → Test** runs the fixture-backed tests without a gateway, account, or database.
+Open [Jester.xcodeproj](Jester.xcodeproj) in Xcode, select the shared **Jester** scheme and an iPhone or iPad simulator. The app targets iOS and iPadOS 17.0 or later to support older iPhones and iPads. It explicitly disables Mac Catalyst and Designed for iPhone/iPad on Mac. SwiftUI previews and each page's `<Page>FixtureRoutes.swift` use an in-memory transport. Add the `-fixture-workspace` launch argument to a Debug run to try every page in the simulator. Fixture writes last for that run. **Product → Test** runs the fixture-backed tests without a gateway, account, or database.
 
 ```sh
 xcodebuild -project ios/Jester.xcodeproj -scheme Jester \
   -destination 'platform=iOS Simulator,name=<installed simulator>' test
 ```
+
+## Pages
+
+The app mirrors the web console's pages: Dashboard, Triage, Library, meme detail, Queue, Calendar, Upload and Activity. iPhone shows Dashboard, Triage, Library and Queue as tabs and the rest under More. iPad uses a sidebar; Library, Queue and Calendar open memes and posts in a detail column. Settings, schedule-slot editing, connecting Instagram accounts and AI usage charts stay on the web console. Admin-only actions (accept all above a score, reset a triage item, delete a meme) appear only for admins, and the server enforces them. [SLICES.md](SLICES.md) describes the code layout and conventions.
 
 ## Build and CI
 
@@ -20,6 +24,8 @@ The Queue tab groups drafts, posts waiting for a slot, and scheduled posts. Crea
 “Next available slot” sends `status: queued` and an explicit null `scheduledAt`. A specific date sends an ISO 8601 instant. The deployment timezone can be supplied with the session. The API returns absolute instants and has no timezone metadata, so the app otherwise uses the device timezone and labels the zone in the editor and calendar. The two-week calendar renders the server’s slot preview and separately lists queued explicit times absent from those slots.
 
 Reorder compares the complete unscheduled queue with the server before submitting the new order. The editor compares the latest post before writing and lets the user review a changed version while keeping local edits. API conflicts refresh the affected lists. The endpoints expose no revision precondition, so another writer can still change state between the read and write. Transport failures do not automatically retry mutations.
+
+Publish now, return a failed post to the queue and cancel also re-read the post first and are never retried. Slideshow Reels render on the server; the editor downloads the MP4 from the configured media host for sharing or saving to Photos, and copies the caption for **Finish in Instagram**.
 
 ## Native sign-in handoff
 
@@ -37,5 +43,7 @@ When sharing panels that belong to one screenshot, enable **Keep these images to
 
 
 The extension copies each original file and creates downsampled previews with `CGImageSourceCreateThumbnailAtIndex`. [AutoCrop.swift](Shared/AutoCrop.swift) proposes a crop on an EXIF-oriented image of at most 1,024 pixels. It trims near-uniform borders of at least 1% on each edge, then applies the web's screenshot layout baseline from `lib/media/auto-crop/layout.ts` within them. Vision text recognition removes any cut that crosses text with confidence 0.7 or higher, and leaves a border that sits against text. It abstains when the result is unclear. Vision runs at the accurate level, because the fast level reports a fixed 0.5 confidence. Each image shows its crop and a **Keep original** switch.
+
+The app's Upload page uses the same queue (`Shared/UploadQueue.swift`) with Photos and Files as sources, up to 20 images at a time. Uploaded items show "Uploaded, importing…" until `GET /api/uploads/{id}` reports the import.
 
 Uploads run one at a time through `POST /api/uploads`, a `PUT` of the bytes to the presigned URL and `POST /api/uploads/{id}/complete`. The `PUT` carries only the signed headers, without a bearer token or cookies, and only to the configured HTTPS media host. [ImageUpload.swift](Shared/ImageUpload.swift) uploads uncropped JPEG, PNG, WebP and GIF files unchanged and never crops animations. It decodes the full-resolution image only at upload time. Cropped PNG stays PNG. Other formats and crops become JPEG at quality 0.9, with lower quality and then downscaling to stay within 25 MiB.

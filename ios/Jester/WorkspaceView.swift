@@ -45,7 +45,8 @@ struct WorkspaceView: View {
             root().navigationDestination(for: Route.self) { RouteView(workspace: workspace, route: $0) }
         }
         .environment(\.openRoute, OpenRouteAction { route in
-            if case .page(let page) = route, WorkspacePage.primary.contains(page) {
+            if let page = route.page, WorkspacePage.primary.contains(page) {
+                route.applyFilter(to: workspace)
                 self.tab = .page(page)
             } else {
                 paths[tab, default: []].append(route)
@@ -130,7 +131,7 @@ struct WorkspaceView: View {
 
     private var selectInDetail: OpenRouteAction {
         OpenRouteAction { route in
-            if case .page(let page) = route { show(page) } else {
+            if let page = route.page { route.applyFilter(to: workspace); show(page) } else {
                 selection = route
                 detailPath = []
             }
@@ -139,13 +140,13 @@ struct WorkspaceView: View {
 
     private var pushInDetail: OpenRouteAction {
         OpenRouteAction { route in
-            if case .page(let page) = route { show(page) } else { detailPath.append(route) }
+            if let page = route.page { route.applyFilter(to: workspace); show(page) } else { detailPath.append(route) }
         }
     }
 
     private var pushInPage: OpenRouteAction {
         OpenRouteAction { route in
-            if case .page(let page) = route { show(page) } else { regularPath.append(route) }
+            if let page = route.page { route.applyFilter(to: workspace); show(page) } else { regularPath.append(route) }
         }
     }
 

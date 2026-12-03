@@ -218,7 +218,7 @@ enum Fixture {
                 let at = ISO8601DateFormatter().string(from: .now.addingTimeInterval(86400))
                 let assigned: Any = order.first.map { $0 as Any } ?? NSNull()
                 return try json([["at": at, "postId": assigned]], request: request)
-            case let path where path.hasSuffix("/media/thumb") || path.hasSuffix("/media/display"):
+            case let path where path.hasSuffix("/media/thumb") || path.hasSuffix("/media/display") || path.hasSuffix("/media/original"):
                 return reply(request, status: 302, headers: ["Location": "https://storage.example.invalid/thumb",
                                                            "Cache-Control": "private, max-age=300"])
             case "/thumb":

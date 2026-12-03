@@ -11,6 +11,21 @@ struct ActivityView: View {
         _store = State(initialValue: ActivityStore(api: workspace.api))
     }
 
+    /// Applies a filter or tab requested by a link (e.g. the Dashboard).
+    private func applyRequest() {
+        guard let request = workspace.activityRequest else { return }
+        workspace.activityRequest = nil
+        Task {
+            switch request {
+            case .deletions:
+                await store.select(mode: .deletions)
+            case .filter(let filter):
+                await store.select(mode: .log)
+                await store.select(filter: filter)
+            }
+        }
+    }
+
     var body: some View {
         List {
             Section {
@@ -85,6 +100,8 @@ struct ActivityView: View {
             }
         }
         .task { if !store.loaded { await store.refresh() } }
+        .onAppear(perform: applyRequest)
+        .onChange(of: workspace.activityRequest) { applyRequest() }
     }
 
     private var emptyMessage: String {
@@ -165,7 +182,7 @@ private struct AuditEventRow: View {
         switch route {
         case .meme: "meme"
         case .post: "post"
-        case .page(let page): page.title
+        case .page, .library, .activity: route.page?.title ?? "page"
         }
     }
 

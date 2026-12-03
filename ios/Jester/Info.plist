@@ -19,6 +19,8 @@
     </array>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>Jester saves rendered slideshow Reels to your photo library so you can finish them in Instagram.</string>
     <key>JesterOIDCClientID</key>
     <string>$(JESTER_OIDC_CLIENT_ID)</string>
 </dict>

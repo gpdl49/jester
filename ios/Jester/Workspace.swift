@@ -8,6 +8,10 @@ final class Workspace {
     /// The signed-in user from `GET /api/me`; admin-only actions check `isAdmin`.
     var viewer: Viewer?
     var isAdmin: Bool { viewer?.isAdmin == true }
+    /// One-shot filters from a filtered route (`.library`, `.activity`). The
+    /// page applies and clears them when it shows.
+    var libraryRequest: MemeStatus?
+    var activityRequest: ActivityRequest?
     var drafts: [Post] = []
     var queued: [Post] = []
     /// Posts the publisher is working on, and posts that ran out of attempts.
@@ -23,9 +27,20 @@ final class Workspace {
     var accounts: [InstagramAccount] = []
     var accountsError: String?
     var loadedAccounts = false
-    /// Fetches signed slideshow videos. The app transport has a 30 s resource
-    /// timeout, too short for a large MP4; injected transports are reused.
+    /// Fetches signed slideshow videos and carries uploads. The app transport
+    /// has a 30 s resource timeout, too short for a large MP4 or a 25 MiB
+    /// upload; injected transports are reused.
     let videoTransport: any HTTPTransport
+    /// The Upload page's queue. It lives as long as the workspace so that
+    /// switching pages does not drop an upload in progress.
+    @ObservationIgnored private var _uploadQueue: UploadQueue?
+    var uploadQueue: UploadQueue {
+        if let _uploadQueue { return _uploadQueue }
+        let longAPI = JesterAPI(session: api.session, transport: videoTransport, onExpiration: api.onExpiration)
+        let queue = UploadStore.makeQueue(api: longAPI)
+        _uploadQueue = queue
+        return queue
+    }
     var queueError: String?
     var loadingQueue = false
     var movingQueue = false

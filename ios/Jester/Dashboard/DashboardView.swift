@@ -207,15 +207,15 @@ struct DashboardTile: Identifiable, Equatable {
             DashboardTile(label: "To Review", value: stats.triage(.scored), caption: "Triage scored",
                           systemImage: "rectangle.and.text.magnifyingglass", route: .page(.triage)),
             DashboardTile(label: "Inbox", value: stats.memes(.inbox), caption: "Imported memes",
-                          systemImage: "tray", route: .page(.library)),
+                          systemImage: "tray", route: .library(.inbox)),
             DashboardTile(label: "Approved", value: stats.memes(.approved), caption: "Ready to post",
-                          systemImage: "checkmark.circle", route: .page(.library)),
+                          systemImage: "checkmark.circle", route: .library(.approved)),
             DashboardTile(label: "Queued", value: stats.queuedPosts, caption: "In post queue",
                           systemImage: "list.bullet.rectangle", route: .page(.queue)),
             DashboardTile(label: "Published", value: stats.publishedPosts, caption: "Posted to Instagram",
                           systemImage: "paperplane", route: .page(.queue)),
             DashboardTile(label: "Archived", value: stats.memes(.archived), caption: "Archived memes",
-                          systemImage: "archivebox", route: .page(.library))
+                          systemImage: "archivebox", route: .library(.archived))
         ]
     }
 }
@@ -284,7 +284,7 @@ struct FunnelStage: Identifiable, Equatable {
             ("Triaged", "Classified by AI", stats.triaged, .page(.triage)),
             ("Accepted", "Approved for storage", stats.accepted, .page(.triage)),
             ("Imported", "Stored in the library", stats.imported, .page(.library)),
-            ("Deleted from Immich", "Cleaned from Immich", stats.deletedFromImmich, .page(.activity))
+            ("Deleted from Immich", "Cleaned from Immich", stats.deletedFromImmich, .activity(.deletions))
         ]
         return rows.map { name, detail, count, route in
             FunnelStage(name: name, detail: detail, count: count, percent: stats.percentOfPrefiltered(count), route: route)
@@ -524,7 +524,7 @@ private struct SyncStatusCard: View {
     var body: some View {
         DashboardSection(title: "Immich Sync", systemImage: "arrow.triangle.2.circlepath",
                          subtitle: "Periodic polling and backfill progress.",
-                         link: ("Sync History", .page(.activity))) {
+                         link: ("Sync History", .activity(.filter(.immich)))) {
             let minimum: CGFloat = typeSize.isAccessibilitySize ? 260 : 150
             LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 12, alignment: .top)],
                       alignment: .leading, spacing: 12) {

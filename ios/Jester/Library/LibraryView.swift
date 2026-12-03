@@ -20,6 +20,15 @@ struct LibraryView: View {
         _store = State(initialValue: LibraryStore(api: workspace.api))
     }
 
+    /// Applies a status filter requested by a link (e.g. a Dashboard tile).
+    private func applyRequest() {
+        guard let status = workspace.libraryRequest else { return }
+        workspace.libraryRequest = nil
+        var filter = LibraryFilter()
+        filter.status = status
+        store.filter = filter
+    }
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
@@ -62,6 +71,8 @@ struct LibraryView: View {
         } message: { action in
             Text(action == .untag ? "Remove this tag from the selected memes." : "Tag the selected memes.")
         }
+        .onAppear(perform: applyRequest)
+        .onChange(of: workspace.libraryRequest) { applyRequest() }
         .task(id: store.filter) {
             let filter = store.filter
             guard store.loadedFilter != filter || !store.loaded else { return }

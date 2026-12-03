@@ -4,32 +4,13 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The Upload page's queue. It outlives the page so that switching pages on
-/// iPad does not drop an upload in progress; a new workspace (after signing
-/// in again) gets a new queue.
+/// Builds the Upload page's queue; `Workspace.uploadQueue` owns it.
 @MainActor
 enum UploadStore {
     /// The same as the hard-set maximum, so one selection can form a set.
     static let maxItems = 20
 
-    private final class Entry {
-        weak var workspace: Workspace?
-        let queue: UploadQueue
-        init(workspace: Workspace, queue: UploadQueue) {
-            self.workspace = workspace
-            self.queue = queue
-        }
-    }
-
-    private static var entry: Entry?
-
-    static func queue(for workspace: Workspace) -> UploadQueue {
-        if let entry, entry.workspace === workspace { return entry.queue }
-        entry?.queue.reset()
-        let queue = makeQueue(api: uploadAPI(workspace.api))
-        entry = Entry(workspace: workspace, queue: queue)
-        return queue
-    }
+    static func queue(for workspace: Workspace) -> UploadQueue { workspace.uploadQueue }
 
     static func makeQueue(api: JesterAPI, pollInterval: Duration = .milliseconds(1500)) -> UploadQueue {
         let directory = FileManager.default.temporaryDirectory
@@ -37,13 +18,6 @@ enum UploadStore {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         return UploadQueue(maxItems: maxItems, directory: directory, api: api,
                            pollImport: { try await api.uploadStatus($0) }, pollInterval: pollInterval)
-    }
-
-    /// Uploads of up to 25 MiB need a longer resource timeout than API calls.
-    private static func uploadAPI(_ api: JesterAPI) -> JesterAPI {
-        guard api.transport is URLSessionTransport else { return api }
-        return JesterAPI(session: api.session, transport: URLSessionTransport(resourceTimeout: 300),
-                         onExpiration: api.onExpiration)
     }
 }
 
