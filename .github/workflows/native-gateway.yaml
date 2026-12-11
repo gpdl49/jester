@@ -1,0 +1,59 @@
+name: Jester native gateway
+
+on:
+  pull_request:
+    paths:
+      - "services/native-gateway/**"
+      - ".github/workflows/native-gateway.yaml"
+  push:
+    branches: [main]
+    paths:
+      - "services/native-gateway/**"
+      - ".github/workflows/native-gateway.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      # Only main in gpdl49/jester publishes; pull requests build and test only.
+      PUBLISH: ${{ github.repository == 'gpdl49/jester' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to GHCR
+        if: env.PUBLISH == 'true'
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      # The Dockerfile runs `go test ./...` before it builds the binary.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: image
+        with:
+          context: services/native-gateway
+          platforms: linux/amd64
+          push: ${{ env.PUBLISH == 'true' }}
+          tags: ghcr.io/gpdl49/jester-native-gateway:main-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Record the deployment image
+        if: env.PUBLISH == 'true'
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf '\x60ghcr.io/gpdl49/jester-native-gateway:main-%s@%s\x60\n' "$GITHUB_SHA" "$IMAGE_DIGEST" >> "$GITHUB_STEP_SUMMARY"
