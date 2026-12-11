@@ -1,4 +1,4 @@
-module github.com/gpdl49/homestacks/projects/jester-native-gateway
+module github.com/gpdl49/jester/services/native-gateway
 
 go 1.27.4
 
