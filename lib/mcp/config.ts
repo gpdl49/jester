@@ -65,14 +65,23 @@ const configSchema = z
 			["MCP_OIDC_ISSUER", "required when MCP_EXPOSURE_ENABLED"],
 			["MCP_OIDC_AUDIENCE", "required when MCP_EXPOSURE_ENABLED"],
 			["MCP_OIDC_ALLOWED_CLIENT_IDS", "required when MCP_EXPOSURE_ENABLED"],
-			["MCP_OIDC_API_AUDIENCE", "required when MCP_EXPOSURE_ENABLED"],
-			["MCP_HOMESTACKS_ROLE_PROJECT_ID", "required when MCP_EXPOSURE_ENABLED"],
 		] as const) {
 			if (!cfg[key]) {
 				ctx.addIssue({ code: "custom", path: [key], message });
 			}
 		}
 		if (cfg.MCP_VERIFIER_MODE === "zitadel") {
+			for (const [key, message] of [
+				["MCP_OIDC_API_AUDIENCE", "required when MCP_VERIFIER_MODE=zitadel"],
+				[
+					"MCP_HOMESTACKS_ROLE_PROJECT_ID",
+					"required when MCP_VERIFIER_MODE=zitadel",
+				],
+			] as const) {
+				if (!cfg[key]) {
+					ctx.addIssue({ code: "custom", path: [key], message });
+				}
+			}
 			for (const [key, message] of [
 				[
 					"MCP_OIDC_INTROSPECTION_CLIENT_ID",
