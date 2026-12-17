@@ -46,7 +46,7 @@ function parseIntrospectionBody(body: unknown): IntrospectionClaims | null {
 	if (exp !== undefined && exp <= Date.now() / 1000) {
 		return null;
 	}
-	return {
+	const claims: IntrospectionClaims = {
 		active: true,
 		iss,
 		sub,
@@ -54,6 +54,17 @@ function parseIntrospectionBody(body: unknown): IntrospectionClaims | null {
 		client_id,
 		exp,
 	};
+	for (const [key, value] of Object.entries(token)) {
+		if (
+			key.startsWith("urn:zitadel:iam:org:project:") &&
+			key.endsWith(":roles") &&
+			value &&
+			typeof value === "object"
+		) {
+			claims[key] = value as Record<string, Record<string, string>>;
+		}
+	}
+	return claims;
 }
 
 export async function zitadelIntrospectAccessToken(

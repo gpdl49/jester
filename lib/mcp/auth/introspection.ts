@@ -1,3 +1,4 @@
+import { roleKeysFromIntrospectionClaims } from "@/lib/mcp/auth/roles-from-introspection";
 import { McpAuthError } from "@/lib/mcp/auth/types";
 import { mcpAllowedClientIds, mcpConfig } from "@/lib/mcp/config";
 export type JwtClaims = {
@@ -25,7 +26,7 @@ export type IntrospectionClaims = {
 	exp?: number;
 	groups?: string[];
 	"urn:zitadel:iam:org:project:roles"?: Record<string, Record<string, string>>;
-};
+} & Record<string, unknown>;
 
 export type AccessTokenIntrospector = {
 	introspect(accessToken: string): Promise<IntrospectionClaims | null>;
@@ -42,17 +43,6 @@ function audienceMatches(
 		return aud.includes(expected);
 	}
 	return aud === expected;
-}
-
-function rolesFromClaims(claims: IntrospectionClaims): string[] {
-	if (claims.groups?.length) {
-		return claims.groups;
-	}
-	const roles = claims["urn:zitadel:iam:org:project:roles"];
-	if (!roles) {
-		return [];
-	}
-	return Object.keys(roles);
 }
 
 /**
@@ -102,7 +92,7 @@ export function validateIntrospection(claims: IntrospectionClaims): {
 		iss: claims.iss,
 		sub: claims.sub,
 		clientId: claims.client_id,
-		groups: rolesFromClaims(claims),
+		groups: roleKeysFromIntrospectionClaims(claims),
 	};
 }
 

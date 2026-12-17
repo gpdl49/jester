@@ -24,11 +24,11 @@ See [Homestacks `docs/mcp-authorization.md`](https://github.com/gpdl49/homestack
   with `jester-mcp-api` (Basic auth): `active`, `iss`, `sub`, `aud`, `client_id`, `exp`.
 - Require **issuer** `https://z.vidur.xyz`, non-empty **sub**, the **`jester-mcp` project
   audience**, and an allowlisted MCP client id (`jester-mcp-codex`, …) — both checks mandatory.
-- **Per-human roles**: live lookup via a narrow role reader is **not provisioned yet**.
-  Wardrobe is proving least privilege first; reader API may move to V2
-  `ListAuthorizations`. Until then, `MCP_ROLE_READER_ENABLED` stays `false` and
-  `MCP_VERIFIER_MODE=zitadel` refuses tool calls (503) without a configured reader.
-  Tests inject `McpRoleReader`; `MCP_VERIFIER_MODE=test` uses synthetic `test:` tokens.
+- **Per-human roles**: enforce **`jester` / `jester-admin` from live introspection**
+  (`urn:zitadel:iam:org:project:<homestacks-project-id>:roles` or explicit MCP
+  grants on the token). Management grant search + project-viewer PAT is **not**
+  used (auth proof: unrelated same-org grants). `MCP_ROLE_READER_ENABLED` stays
+  `false`; legacy grant-search seam is test-only.
 
 ### Environment (MCP-only)
 
@@ -40,9 +40,8 @@ See [Homestacks `docs/mcp-authorization.md`](https://github.com/gpdl49/homestack
 | `MCP_OIDC_AUDIENCE` | `jester-mcp` project id |
 | `MCP_OIDC_ALLOWED_CLIENT_IDS` | e.g. `jester-mcp-codex` |
 | `MCP_OIDC_INTROSPECTION_CLIENT_ID` / `_SECRET` | `jester-mcp-api` |
-| `MCP_ROLE_READER_ENABLED` | `false` until reader contract is final |
-| `MCP_HOMESTACKS_PROJECT_ID` | Existing Homestacks **role** project id |
-| `MCP_ROLE_READER_TOKEN` | `jester-mcp-role-reader` PAT (when enabled) |
+| `MCP_HOMESTACKS_PROJECT_ID` | Homestacks **role** project id for introspection role claim |
+| `MCP_ROLE_READER_ENABLED` | Leave `false` (deprecated PAT grant search) |
 
 RFC 9728: `GET /api/.well-known/oauth-protected-resource/mcp`.
 
@@ -63,5 +62,7 @@ body mismatch → `422 idempotency_key_reused`. Human attribution: `createdById`
 1. Homestacks Crossplane: `jester-mcp` project + clients above; ESO secret to
    `jester-system` (no change to `jester-oidc` / native gateway).
 2. Confirm role reader API/scopes; set `MCP_ROLE_READER_ENABLED=true`.
-3. Ingress + oauth2-proxy skip for `/api/mcp` only when exposing.
+3. MCP ingress: follow Wardrobe’s exact-path gateway pattern; do **not** assume
+   oauth2-proxy skip forwards opaque Bearer correctly until verified; keep browser
+   auth on existing routes unchanged.
 4. Two-user matrix with chosen client (Codex first).

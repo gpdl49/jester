@@ -1,5 +1,4 @@
 import { ensureUserRow } from "@/lib/auth";
-import { assertActiveHuman } from "@/lib/mcp/auth/human";
 import {
 	createHomestacksGrantRoleReader,
 	getMcpRoleReader,
@@ -30,19 +29,22 @@ export function createJesterAppPolicy(reader?: McpRoleReader): McpAppPolicy {
 	return {
 		async authorize(identity: VerifiedAccessToken) {
 			const cfg = mcpConfig();
-			const activeReader = reader ?? getMcpRoleReader();
-			if (cfg.MCP_VERIFIER_MODE === "zitadel" && !activeReader) {
+			const groups = await resolveRoleKeys(
+				identity,
+				reader ?? getMcpRoleReader(),
+			);
+
+			if (
+				cfg.MCP_VERIFIER_MODE === "zitadel" &&
+				!mcpRoleReaderConfigured() &&
+				groups.length === 0
+			) {
 				throw new McpAuthError(
-					503,
-					"mcp_not_configured",
-					"MCP role reader is not enabled",
+					403,
+					"forbidden",
+					"No application roles on access token introspection",
 				);
 			}
-			if (activeReader && cfg.MCP_ROLE_READER_TOKEN) {
-				await assertActiveHuman(identity.sub, cfg.MCP_ROLE_READER_TOKEN);
-			}
-
-			const groups = await resolveRoleKeys(identity, activeReader);
 			if (!groups.includes(cfg.REQUIRED_GROUP)) {
 				throw new McpAuthError(
 					403,

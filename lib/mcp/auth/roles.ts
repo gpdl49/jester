@@ -5,7 +5,10 @@ import {
 	mcpZitadelApiOrigin,
 } from "@/lib/mcp/config";
 
-/** Provisional; endpoint may change after Wardrobe least-privilege proof. */
+/**
+ * Deprecated Management grant search + PAT (rejected in auth proof). Prefer
+ * project-scoped roles on live introspection (`roles-from-introspection.ts`).
+ */
 export type McpRoleReader = {
 	/** Current Homestacks project role keys (e.g. jester, jester-admin). */
 	roleKeysForSub(sub: string): Promise<string[]>;
