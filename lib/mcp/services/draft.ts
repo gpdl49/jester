@@ -10,7 +10,7 @@ export type CreateMcpDraftInput = {
 	memeIds: string[];
 	caption?: string;
 	accountId?: string | null;
-	idempotencyKey?: string;
+	idempotencyKey: string;
 };
 
 /**

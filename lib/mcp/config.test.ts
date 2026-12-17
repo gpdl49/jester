@@ -28,4 +28,11 @@ describe("mcp config", () => {
 		resetMcpConfigCache();
 		expect(mcpResourceUrl()).toBe("https://jester.example/api/mcp");
 	});
+
+	it("prefers MCP_RESOURCE_URL when set", () => {
+		process.env.MCP_RESOURCE_URL = "https://jester-mcp.vidur.xyz/mcp";
+		process.env.PUBLIC_URL = "https://jester.example";
+		resetMcpConfigCache();
+		expect(mcpResourceUrl()).toBe("https://jester-mcp.vidur.xyz/mcp");
+	});
 });

@@ -131,6 +131,97 @@ describeWithDb("MCP tools integration", () => {
 		const text = payload.result?.content?.[0]?.text ?? "";
 		expect(text).toContain(meme.id);
 	});
+
+	it("jester_create_draft requires idempotencyKey and replays safely", async () => {
+		await userId({
+			sub: "bob",
+			email: "bob@example.com",
+			username: "bob",
+			groups: ["jester"],
+		} satisfies User);
+		const meme = await createMeme({ status: "approved" });
+		const token = "test:bob:jester-mcp:jester";
+
+		await POST(
+			mcpRequest(token, {
+				jsonrpc: "2.0",
+				id: 1,
+				method: "initialize",
+				params: {
+					protocolVersion: "2025-03-26",
+					capabilities: {},
+					clientInfo: { name: "vitest", version: "0" },
+				},
+			}),
+		);
+
+		const missing = await POST(
+			mcpRequest(token, {
+				jsonrpc: "2.0",
+				id: 10,
+				method: "tools/call",
+				params: {
+					name: "jester_create_draft",
+					arguments: { memeIds: [meme.id] },
+				},
+			}),
+		);
+		expect(missing.status).toBe(200);
+		const missingBody = await missing.json();
+		expect(missingBody.result?.isError).toBe(true);
+
+		const args = {
+			memeIds: [meme.id],
+			idempotencyKey: "integration-draft-01",
+		};
+		const first = await POST(
+			mcpRequest(token, {
+				jsonrpc: "2.0",
+				id: 11,
+				method: "tools/call",
+				params: { name: "jester_create_draft", arguments: args },
+			}),
+		);
+		const firstBody = await first.json();
+		expect(firstBody.result?.isError).toBeFalsy();
+		const firstText = firstBody.result?.content?.[0]?.text ?? "";
+		const firstDetail = JSON.parse(firstText);
+		expect(firstDetail.status).toBe("draft");
+
+		const replay = await POST(
+			mcpRequest(token, {
+				jsonrpc: "2.0",
+				id: 12,
+				method: "tools/call",
+				params: { name: "jester_create_draft", arguments: args },
+			}),
+		);
+		const replayBody = await replay.json();
+		const replayDetail = JSON.parse(
+			replayBody.result?.content?.[0]?.text ?? "{}",
+		);
+		expect(replayDetail.id).toBe(firstDetail.id);
+
+		const otherMeme = await createMeme({ status: "approved" });
+		const conflict = await POST(
+			mcpRequest(token, {
+				jsonrpc: "2.0",
+				id: 13,
+				method: "tools/call",
+				params: {
+					name: "jester_create_draft",
+					arguments: {
+						memeIds: [otherMeme.id],
+						idempotencyKey: "integration-draft-01",
+					},
+				},
+			}),
+		);
+		const conflictBody = await conflict.json();
+		expect(conflictBody.result?.isError).toBe(true);
+		const conflictText = conflictBody.result?.content?.[0]?.text ?? "";
+		expect(conflictText).toContain("idempotency_key_reused");
+	});
 });
 
 const MCP_ACCEPT = "application/json, text/event-stream";

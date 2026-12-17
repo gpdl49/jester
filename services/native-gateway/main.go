@@ -161,10 +161,15 @@ func main() {
 	if !clientIDPattern.MatchString(clientID) || host == "" {
 		log.Fatal("set JESTER_NATIVE_CLIENT_ID to the public Zitadel client ID and JESTER_NATIVE_HOST to the native API hostname")
 	}
+	mcpHost := os.Getenv("JESTER_MCP_HOST")
+	if mcpHost != "" && (strings.EqualFold(mcpHost, host) || strings.ContainsAny(mcpHost, "/: ")) {
+		log.Fatal("JESTER_MCP_HOST must be a bare hostname different from JESTER_NATIVE_HOST")
+	}
 	upstream := &url.URL{Scheme: "http", Host: "127.0.0.1:3000"}
+	native := gateway(host, &verifier{issuer: issuer, clientID: clientID, client: issuerClient()}, upstream)
 	server := &http.Server{
 		Addr:                         ":4181",
-		Handler:                      gateway(host, &verifier{issuer: issuer, clientID: clientID, client: issuerClient()}, upstream),
+		Handler:                      withMCP(mcpHost, upstream, native),
 		ReadHeaderTimeout:            5 * time.Second,
 		ReadTimeout:                  15 * time.Second,
 		WriteTimeout:                 40 * time.Second,

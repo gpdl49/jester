@@ -104,7 +104,7 @@ export function registerJesterMcpTools(
 		"jester_create_draft",
 		{
 			description:
-				"Create a draft post attributed to the signed-in human. Does not queue, schedule, or publish. Pass idempotencyKey to safe retries.",
+				"Create a draft post attributed to the signed-in human. Does not queue, schedule, or publish. idempotencyKey is required for safe retries after ambiguous failures.",
 			inputSchema: z.object({
 				memeIds: z
 					.array(z.string().uuid())
@@ -117,7 +117,6 @@ export function registerJesterMcpTools(
 					.string()
 					.min(8)
 					.max(200)
-					.optional()
 					.describe("Stable key so retries return the same draft"),
 			}),
 		},
