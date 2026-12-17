@@ -17,7 +17,6 @@ describe("mcp token verifier", () => {
 	});
 
 	it("accepts a configured test bearer with matching issuer, audience and client", async () => {
-		process.env.MCP_EXPOSURE_ENABLED = "true";
 		process.env.MCP_OIDC_ISSUER = "https://z.example";
 		process.env.MCP_OIDC_AUDIENCE = "jester-mcp-project";
 		process.env.MCP_OIDC_ALLOWED_CLIENT_IDS = "mcp-client";
@@ -32,7 +31,6 @@ describe("mcp token verifier", () => {
 	});
 
 	it("rejects wrong audience", async () => {
-		process.env.MCP_EXPOSURE_ENABLED = "true";
 		process.env.MCP_OIDC_ISSUER = "https://z.example";
 		process.env.MCP_OIDC_AUDIENCE = "expected-project-aud";
 		process.env.MCP_OIDC_ALLOWED_CLIENT_IDS = "mcp-client";

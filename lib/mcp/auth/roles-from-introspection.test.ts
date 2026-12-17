@@ -8,11 +8,11 @@ import { resetMcpConfigCache } from "@/lib/mcp/config";
 describe("roleKeysFromIntrospectionClaims", () => {
 	afterEach(() => {
 		resetMcpConfigCache();
-		delete process.env.MCP_HOMESTACKS_PROJECT_ID;
+		delete process.env.MCP_HOMESTACKS_ROLE_PROJECT_ID;
 	});
 
 	it("reads Homestacks project roles from introspection", () => {
-		process.env.MCP_HOMESTACKS_PROJECT_ID = "homestacks-proj";
+		process.env.MCP_HOMESTACKS_ROLE_PROJECT_ID = "homestacks-proj";
 		resetMcpConfigCache();
 		const key = homestacksProjectRolesClaimKey("homestacks-proj");
 		const keys = roleKeysFromIntrospectionClaims({

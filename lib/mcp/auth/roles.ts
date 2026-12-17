@@ -37,7 +37,7 @@ export function createHomestacksGrantRoleReader(
 			}
 			const origin = mcpZitadelApiOrigin(cfg)?.replace(/\/$/, "");
 			const token = cfg.MCP_ROLE_READER_TOKEN;
-			const projectId = cfg.MCP_HOMESTACKS_PROJECT_ID;
+			const projectId = cfg.MCP_HOMESTACKS_ROLE_PROJECT_ID;
 			if (!origin || !token || !projectId) {
 				throw new McpAuthError(
 					503,

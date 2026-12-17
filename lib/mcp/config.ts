@@ -29,7 +29,10 @@ const configSchema = z
 		/** Resource metadata URL (RFC 9728); defaults to PUBLIC_URL + /api/mcp */
 		MCP_RESOURCE_URL: optional(z.string().url()),
 		MCP_OIDC_ISSUER: optional(z.string().url()),
+		/** Dedicated jester-mcp Zitadel project id (must be in token aud). */
 		MCP_OIDC_AUDIENCE: optional(z.string().min(1)),
+		/** jester-mcp-api project/app aud from urn:zitadel:iam:org:project:id:<api-client-id>:aud scope. */
+		MCP_OIDC_API_AUDIENCE: optional(z.string().min(1)),
 		MCP_OIDC_ALLOWED_CLIENT_IDS: optional(z.string().min(1)),
 		MCP_OIDC_INTROSPECTION_URL: optional(z.string().url()),
 		MCP_OIDC_INTROSPECTION_CLIENT_ID: optional(z.string().min(1)),
@@ -38,7 +41,8 @@ const configSchema = z
 		MCP_ZITADEL_API_ORIGIN: optional(z.string().url()),
 		/** Provisional; off until Wardrobe proves least-privilege reader (auth thread). */
 		MCP_ROLE_READER_ENABLED: bool("false"),
-		MCP_HOMESTACKS_PROJECT_ID: optional(z.string().min(1)),
+		/** Homestacks role project id for urn:…:project:<id>:roles introspection claim (not token aud). */
+		MCP_HOMESTACKS_ROLE_PROJECT_ID: optional(z.string().min(1)),
 		MCP_ROLE_READER_TOKEN: optional(z.string().min(1)),
 		PUBLIC_URL: z.preprocess(
 			(v) => (v === "" || v === undefined ? "http://localhost:3000" : v),
@@ -61,6 +65,8 @@ const configSchema = z
 			["MCP_OIDC_ISSUER", "required when MCP_EXPOSURE_ENABLED"],
 			["MCP_OIDC_AUDIENCE", "required when MCP_EXPOSURE_ENABLED"],
 			["MCP_OIDC_ALLOWED_CLIENT_IDS", "required when MCP_EXPOSURE_ENABLED"],
+			["MCP_OIDC_API_AUDIENCE", "required when MCP_EXPOSURE_ENABLED"],
+			["MCP_HOMESTACKS_ROLE_PROJECT_ID", "required when MCP_EXPOSURE_ENABLED"],
 		] as const) {
 			if (!cfg[key]) {
 				ctx.addIssue({ code: "custom", path: [key], message });
@@ -122,7 +128,13 @@ export function mcpRoleReaderConfigured(cfg = mcpConfig()): boolean {
 	return Boolean(
 		cfg.MCP_ROLE_READER_ENABLED &&
 			cfg.MCP_ROLE_READER_TOKEN &&
-			cfg.MCP_HOMESTACKS_PROJECT_ID,
+			cfg.MCP_HOMESTACKS_ROLE_PROJECT_ID,
+	);
+}
+
+export function mcpRequiredTokenAudiences(cfg = mcpConfig()): string[] {
+	return [cfg.MCP_OIDC_AUDIENCE, cfg.MCP_OIDC_API_AUDIENCE].filter(
+		(v): v is string => Boolean(v),
 	);
 }
 

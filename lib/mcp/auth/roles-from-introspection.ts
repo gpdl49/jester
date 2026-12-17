@@ -14,7 +14,7 @@ export function roleKeysFromIntrospectionClaims(
 	}
 
 	const cfg = mcpConfig();
-	const homestacksProjectId = cfg.MCP_HOMESTACKS_PROJECT_ID;
+	const homestacksProjectId = cfg.MCP_HOMESTACKS_ROLE_PROJECT_ID;
 	if (homestacksProjectId) {
 		const scoped = claims[homestacksProjectRolesClaimKey(homestacksProjectId)];
 		if (scoped && typeof scoped === "object") {

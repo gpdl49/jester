@@ -7,14 +7,14 @@ describe("Homestacks grant role reader", () => {
 		resetMcpConfigCache();
 		delete process.env.MCP_ZITADEL_API_ORIGIN;
 		delete process.env.MCP_ROLE_READER_TOKEN;
-		delete process.env.MCP_HOMESTACKS_PROJECT_ID;
+		delete process.env.MCP_HOMESTACKS_ROLE_PROJECT_ID;
 	});
 
 	it("returns active role keys for the subject", async () => {
 		process.env.MCP_ROLE_READER_ENABLED = "true";
 		process.env.MCP_ZITADEL_API_ORIGIN = "https://z.example";
 		process.env.MCP_ROLE_READER_TOKEN = "reader-token";
-		process.env.MCP_HOMESTACKS_PROJECT_ID = "homestacks-project";
+		process.env.MCP_HOMESTACKS_ROLE_PROJECT_ID = "homestacks-project";
 		resetMcpConfigCache();
 
 		const fetcher = vi.fn(async () =>

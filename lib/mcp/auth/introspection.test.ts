@@ -60,6 +60,31 @@ describe("validateIntrospection", () => {
 		).toThrow(McpAuthError);
 	});
 
+	it("requires jester-mcp and API audiences when both configured", () => {
+		baseEnv();
+		process.env.MCP_OIDC_API_AUDIENCE = "jester-mcp-api-aud";
+		resetMcpConfigCache();
+		expect(() =>
+			validateIntrospection({
+				active: true,
+				iss: "https://z.example",
+				sub: "user-1",
+				aud: ["jester-mcp-project"],
+				client_id: "jester-mcp-client",
+				groups: ["jester"],
+			}),
+		).toThrow(McpAuthError);
+		const identity = validateIntrospection({
+			active: true,
+			iss: "https://z.example",
+			sub: "user-1",
+			aud: ["jester-mcp-project", "jester-mcp-api-aud"],
+			client_id: "jester-mcp-client",
+			groups: ["jester"],
+		});
+		expect(identity.sub).toBe("user-1");
+	});
+
 	it("rejects inactive introspection", () => {
 		baseEnv();
 		expect(() =>

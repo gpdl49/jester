@@ -1,6 +1,10 @@
 import { roleKeysFromIntrospectionClaims } from "@/lib/mcp/auth/roles-from-introspection";
 import { McpAuthError } from "@/lib/mcp/auth/types";
-import { mcpAllowedClientIds, mcpConfig } from "@/lib/mcp/config";
+import {
+	mcpAllowedClientIds,
+	mcpConfig,
+	mcpRequiredTokenAudiences,
+} from "@/lib/mcp/config";
 export type JwtClaims = {
 	iss?: string;
 	sub?: string;
@@ -45,6 +49,13 @@ function audienceMatches(
 	return aud === expected;
 }
 
+function allAudiencesPresent(
+	required: string[],
+	aud: string | string[] | undefined,
+): boolean {
+	return required.every((expected) => audienceMatches(expected, aud));
+}
+
 /**
  * Enforces the Homestacks proof contract: fixed issuer, verified sub,
  * **both** the dedicated MCP project audience and an allowlisted client_id.
@@ -59,9 +70,9 @@ export function validateIntrospection(claims: IntrospectionClaims): {
 } {
 	const cfg = mcpConfig();
 	const issuer = cfg.MCP_OIDC_ISSUER;
-	const audience = cfg.MCP_OIDC_AUDIENCE;
+	const requiredAud = mcpRequiredTokenAudiences(cfg);
 	const allowedClients = mcpAllowedClientIds(cfg);
-	if (!issuer || !audience || allowedClients.length === 0) {
+	if (!issuer || requiredAud.length === 0 || allowedClients.length === 0) {
 		throw new McpAuthError(
 			503,
 			"mcp_not_configured",
@@ -78,7 +89,7 @@ export function validateIntrospection(claims: IntrospectionClaims): {
 	if (claims.iss !== issuer) {
 		throw new McpAuthError(401, "invalid_token", "Unexpected token issuer");
 	}
-	if (!audienceMatches(audience, claims.aud)) {
+	if (!allAudiencesPresent(requiredAud, claims.aud)) {
 		throw new McpAuthError(401, "invalid_token", "Unexpected token audience");
 	}
 	if (!claims.client_id || !allowedClients.includes(claims.client_id)) {
