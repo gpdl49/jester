@@ -30,6 +30,8 @@ describe("zitadelIntrospectAccessToken", () => {
 		const claims = await zitadelIntrospectAccessToken("opaque", fetcher);
 		expect(claims?.sub).toBe("user-1");
 		expect(fetcher).toHaveBeenCalledOnce();
-		expect(String(fetcher.mock.calls[0]?.[0])).toContain("/oauth/v2/introspect");
+		expect(String(fetcher.mock.calls[0]?.[0])).toContain(
+			"/oauth/v2/introspect",
+		);
 	});
 });
