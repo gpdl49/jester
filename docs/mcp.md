@@ -57,9 +57,10 @@ On each MCP `POST`:
 
 1. **Introspect** Bearer access token (`jester-mcp-api` Basic → `{issuer}/oauth/v2/introspect`).
 2. Require `active`, fixed `iss`, `sub`, **`aud` contains `MCP_OIDC_AUDIENCE` + `MCP_OIDC_API_AUDIENCE`**, allowlisted public `client_id`, valid `exp`.
-3. **Roles** from introspection claim
-   `urn:zitadel:iam:org:project:<MCP_HOMESTACKS_ROLE_PROJECT_ID>:roles` (`jester` /
-   `jester-admin`). No PAT, no Management grant search.
+3. **Roles** from that namespaced claim only; each role key counts only if its
+   grant map includes `MCP_HOMESTACKS_ROLE_ORG_ID` (`382757101732167899`).
+   Generic `urn:zitadel:iam:org:project:roles` is ignored. No PAT, no Management
+   grant search.
 4. Map `sub` → `User`; enforce role; attribute draft writes.
 
 Native oauth2-proxy and iOS JWT gateway paths are unchanged (`MCP_*` only).
@@ -73,11 +74,21 @@ Native oauth2-proxy and iOS JWT gateway paths are unchanged (`MCP_*` only).
 | `MCP_RESOURCE_URL` | `https://jester-mcp.vidur.xyz/mcp` | — |
 | `MCP_OIDC_ISSUER` | `https://z.vidur.xyz` | — |
 | `MCP_OIDC_AUDIENCE` | `jester-mcp` project id | `project_id` |
-| `MCP_OIDC_ALLOWED_CLIENT_IDS` | e.g. Codex client id | `oidc_client_id` |
-| `MCP_OIDC_API_AUDIENCE` | API aud from Zitadel scope | — (derived at login) |
-| `MCP_OIDC_INTROSPECTION_CLIENT_ID` | API app client id | `introspection_client_id` |
+| `MCP_OIDC_ALLOWED_CLIENT_IDS` | Codex public client id | `oidc_client_id` |
+| `MCP_OIDC_API_AUDIENCE` | API app audience (token `aud`) | `introspection_client_id` |
+| `MCP_OIDC_INTROSPECTION_CLIENT_ID` | Basic introspection client | `introspection_client_id` |
 | `MCP_OIDC_INTROSPECTION_CLIENT_SECRET` | API app secret | `introspection_client_secret` |
-| `MCP_HOMESTACKS_ROLE_PROJECT_ID` | Homestacks role project | plain |
+| `MCP_HOMESTACKS_ROLE_PROJECT_ID` | Homestacks role project (`382791829931688161`) | plain |
+| `MCP_HOMESTACKS_ROLE_ORG_ID` | Org id under each role grant (`382757101732167899`) | plain |
+
+Homestacks provisioning (draft [PR #1324](https://github.com/gpdl49/homestacks/pull/1324)):
+ESO Secret `jester-mcp-zitadel` in `jester-system` — registration only until
+Jester deployment binds env and routes.
+
+Introspection roles use **only**
+`urn:zitadel:iam:org:project:<MCP_HOMESTACKS_ROLE_PROJECT_ID>:roles`; each
+accepted role must name `MCP_HOMESTACKS_ROLE_ORG_ID` in its grant map. Generic
+`urn:zitadel:iam:org:project:roles` and other projects are ignored.
 
 Native gateway: `JESTER_MCP_HOST=jester-mcp.vidur.xyz` (must differ from
 `JESTER_NATIVE_HOST`).

@@ -43,6 +43,8 @@ const configSchema = z
 		MCP_ROLE_READER_ENABLED: bool("false"),
 		/** Homestacks role project id for urn:…:project:<id>:roles introspection claim (not token aud). */
 		MCP_HOMESTACKS_ROLE_PROJECT_ID: optional(z.string().min(1)),
+		/** Organisation id each accepted role grant must name (Homestacks org). */
+		MCP_HOMESTACKS_ROLE_ORG_ID: optional(z.string().min(1)),
 		MCP_ROLE_READER_TOKEN: optional(z.string().min(1)),
 		PUBLIC_URL: z.preprocess(
 			(v) => (v === "" || v === undefined ? "http://localhost:3000" : v),
@@ -75,6 +77,10 @@ const configSchema = z
 				["MCP_OIDC_API_AUDIENCE", "required when MCP_VERIFIER_MODE=zitadel"],
 				[
 					"MCP_HOMESTACKS_ROLE_PROJECT_ID",
+					"required when MCP_VERIFIER_MODE=zitadel",
+				],
+				[
+					"MCP_HOMESTACKS_ROLE_ORG_ID",
 					"required when MCP_VERIFIER_MODE=zitadel",
 				],
 			] as const) {
