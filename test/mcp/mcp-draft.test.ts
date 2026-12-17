@@ -36,4 +36,27 @@ describeWithDb("createMcpDraft idempotency", () => {
 		const posts = await db().post.findMany();
 		expect(posts).toHaveLength(1);
 	});
+
+	it("rejects idempotency key reuse with a different body", async () => {
+		const actorId = await userId({
+			sub: "dave",
+			email: "dave@example.com",
+			username: "dave",
+			groups: ["jester"],
+		} satisfies User);
+		const m1 = await createMeme({ status: "approved" });
+		const m2 = await createMeme({ status: "approved" });
+
+		await createMcpDraft(actorId, {
+			memeIds: [m1.id],
+			idempotencyKey: "draft-key-002",
+		});
+
+		await expect(
+			createMcpDraft(actorId, {
+				memeIds: [m2.id],
+				idempotencyKey: "draft-key-002",
+			}),
+		).rejects.toMatchObject({ code: "idempotency_key_reused" });
+	});
 });

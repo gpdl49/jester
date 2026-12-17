@@ -22,6 +22,7 @@ export type IntrospectionClaims = {
 	sub: string;
 	aud: string | string[];
 	client_id: string;
+	exp?: number;
 	groups?: string[];
 	"urn:zitadel:iam:org:project:roles"?: Record<string, Record<string, string>>;
 };
@@ -93,6 +94,9 @@ export function validateIntrospection(claims: IntrospectionClaims): {
 	if (!claims.client_id || !allowedClients.includes(claims.client_id)) {
 		throw new McpAuthError(401, "invalid_token", "OAuth client is not allowed");
 	}
+	if (claims.exp !== undefined && claims.exp <= Math.floor(Date.now() / 1000)) {
+		throw new McpAuthError(401, "invalid_token", "Token has expired");
+	}
 
 	return {
 		iss: claims.iss,
@@ -124,6 +128,10 @@ export function createIntrospectionVerifier(
 export function testTokenIntrospection(
 	token: string,
 ): IntrospectionClaims | null {
+	if (mcpConfig().MCP_VERIFIER_MODE === "zitadel") {
+		return null;
+	}
+
 	const parts = token.split(":");
 	if (parts[0] !== "test" || parts.length < 3) {
 		return null;

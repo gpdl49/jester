@@ -30,6 +30,7 @@ describe("MCP HTTP route", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.resource).toBe("https://jester.example/api/mcp");
+		expect(body.authorization_servers).toBeUndefined();
 	});
 
 	it("returns 503 when exposure is disabled", async () => {
@@ -132,11 +133,14 @@ describeWithDb("MCP tools integration", () => {
 	});
 });
 
+const MCP_ACCEPT = "application/json, text/event-stream";
+
 function mcpRequest(token: string, body: unknown): Request {
 	return new Request("https://jester.example/api/mcp", {
 		method: "POST",
 		headers: {
 			authorization: `Bearer ${token}`,
+			accept: MCP_ACCEPT,
 			"content-type": "application/json",
 		},
 		body: JSON.stringify(body),

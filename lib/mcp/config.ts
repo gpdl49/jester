@@ -18,14 +18,28 @@ const bool = (fallback: "true" | "false") =>
 		z.enum(["true", "false"]).transform((v) => v === "true"),
 	);
 
+const withDefault = <T extends z.ZodType>(schema: T, fallback: z.input<T>) =>
+	z.preprocess((v) => (v === "" || v === undefined ? fallback : v), schema);
+
 const configSchema = z
 	.object({
 		MCP_EXPOSURE_ENABLED: bool("false"),
+		/** `test` accepts synthetic test: tokens; `zitadel` uses OAuth introspection. */
+		MCP_VERIFIER_MODE: withDefault(z.enum(["test", "zitadel"]), "test"),
 		/** Resource metadata URL (RFC 9728); defaults to PUBLIC_URL + /api/mcp */
 		MCP_RESOURCE_URL: optional(z.string().url()),
 		MCP_OIDC_ISSUER: optional(z.string().url()),
 		MCP_OIDC_AUDIENCE: optional(z.string().min(1)),
 		MCP_OIDC_ALLOWED_CLIENT_IDS: optional(z.string().min(1)),
+		MCP_OIDC_INTROSPECTION_URL: optional(z.string().url()),
+		MCP_OIDC_INTROSPECTION_CLIENT_ID: optional(z.string().min(1)),
+		MCP_OIDC_INTROSPECTION_CLIENT_SECRET: optional(z.string().min(1)),
+		/** API origin for user profile and grant search (defaults to MCP_OIDC_ISSUER). */
+		MCP_ZITADEL_API_ORIGIN: optional(z.string().url()),
+		/** Provisional; off until Wardrobe proves least-privilege reader (auth thread). */
+		MCP_ROLE_READER_ENABLED: bool("false"),
+		MCP_HOMESTACKS_PROJECT_ID: optional(z.string().min(1)),
+		MCP_ROLE_READER_TOKEN: optional(z.string().min(1)),
 		PUBLIC_URL: z.preprocess(
 			(v) => (v === "" || v === undefined ? "http://localhost:3000" : v),
 			z.url(),
@@ -52,6 +66,22 @@ const configSchema = z
 				ctx.addIssue({ code: "custom", path: [key], message });
 			}
 		}
+		if (cfg.MCP_VERIFIER_MODE === "zitadel") {
+			for (const [key, message] of [
+				[
+					"MCP_OIDC_INTROSPECTION_CLIENT_ID",
+					"required when MCP_VERIFIER_MODE=zitadel",
+				],
+				[
+					"MCP_OIDC_INTROSPECTION_CLIENT_SECRET",
+					"required when MCP_VERIFIER_MODE=zitadel",
+				],
+			] as const) {
+				if (!cfg[key]) {
+					ctx.addIssue({ code: "custom", path: [key], message });
+				}
+			}
+		}
 	});
 
 export type McpConfig = z.output<typeof configSchema>;
@@ -72,6 +102,28 @@ export function resetMcpConfigCache(): void {
 
 export function mcpResourceUrl(cfg = mcpConfig()): string {
 	return cfg.MCP_RESOURCE_URL ?? `${cfg.PUBLIC_URL.replace(/\/$/, "")}/api/mcp`;
+}
+
+export function mcpIntrospectionUrl(cfg = mcpConfig()): string | undefined {
+	if (cfg.MCP_OIDC_INTROSPECTION_URL) {
+		return cfg.MCP_OIDC_INTROSPECTION_URL;
+	}
+	if (cfg.MCP_OIDC_ISSUER) {
+		return `${cfg.MCP_OIDC_ISSUER.replace(/\/$/, "")}/oauth/v2/introspect`;
+	}
+	return undefined;
+}
+
+export function mcpZitadelApiOrigin(cfg = mcpConfig()): string | undefined {
+	return cfg.MCP_ZITADEL_API_ORIGIN ?? cfg.MCP_OIDC_ISSUER;
+}
+
+export function mcpRoleReaderConfigured(cfg = mcpConfig()): boolean {
+	return Boolean(
+		cfg.MCP_ROLE_READER_ENABLED &&
+			cfg.MCP_ROLE_READER_TOKEN &&
+			cfg.MCP_HOMESTACKS_PROJECT_ID,
+	);
 }
 
 export function mcpAllowedClientIds(cfg = mcpConfig()): string[] {

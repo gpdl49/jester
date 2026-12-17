@@ -6,8 +6,7 @@ import { mcpConfig, mcpResourceUrl } from "@/lib/mcp/config";
  */
 export function unauthorizedHeaders(): Record<string, string> {
 	const cfg = mcpConfig();
-	const resource = mcpResourceUrl(cfg);
-	const metadataUrl = `${resource}?metadata=1`;
+	const metadataUrl = `${cfg.PUBLIC_URL.replace(/\/$/, "")}/api/.well-known/oauth-protected-resource/mcp`;
 	const headers: Record<string, string> = {
 		Link: `<${metadataUrl}>; rel="oauth-protected-resource"`,
 	};

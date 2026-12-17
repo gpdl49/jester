@@ -1,3 +1,4 @@
+import { createDefaultAccessTokenVerifier } from "@/lib/mcp/auth/factory";
 import {
 	type AccessTokenIntrospector,
 	createIntrospectionVerifier,
@@ -30,11 +31,7 @@ let verifier: AccessTokenVerifier | undefined;
 
 export function getAccessTokenVerifier(): AccessTokenVerifier {
 	if (!verifier) {
-		verifier = createIntrospectionVerifier({
-			async introspect(token) {
-				return testTokenIntrospection(token);
-			},
-		});
+		verifier = createDefaultAccessTokenVerifier();
 	}
 	return verifier;
 }

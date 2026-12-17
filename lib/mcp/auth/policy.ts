@@ -1,17 +1,49 @@
 import { ensureUserRow } from "@/lib/auth";
+import { assertActiveHuman } from "@/lib/mcp/auth/human";
+import {
+	createHomestacksGrantRoleReader,
+	getMcpRoleReader,
+	type McpRoleReader,
+} from "@/lib/mcp/auth/roles";
 import {
 	type McpAppPolicy,
 	McpAuthError,
 	type VerifiedAccessToken,
 } from "@/lib/mcp/auth/types";
-import { mcpConfig } from "@/lib/mcp/config";
+import { mcpConfig, mcpRoleReaderConfigured } from "@/lib/mcp/config";
+
+async function resolveRoleKeys(
+	identity: VerifiedAccessToken,
+	reader: McpRoleReader | undefined,
+): Promise<string[]> {
+	if (reader) {
+		return reader.roleKeysForSub(identity.sub);
+	}
+	if (mcpRoleReaderConfigured()) {
+		return createHomestacksGrantRoleReader().roleKeysForSub(identity.sub);
+	}
+	return identity.groups;
+}
 
 /** Same REQUIRED_GROUP / ADMIN_GROUP semantics as oauth2-proxy routes. */
-export function createJesterAppPolicy(): McpAppPolicy {
+export function createJesterAppPolicy(reader?: McpRoleReader): McpAppPolicy {
 	return {
 		async authorize(identity: VerifiedAccessToken) {
 			const cfg = mcpConfig();
-			if (!identity.groups.includes(cfg.REQUIRED_GROUP)) {
+			const activeReader = reader ?? getMcpRoleReader();
+			if (cfg.MCP_VERIFIER_MODE === "zitadel" && !activeReader) {
+				throw new McpAuthError(
+					503,
+					"mcp_not_configured",
+					"MCP role reader is not enabled",
+				);
+			}
+			if (activeReader && cfg.MCP_ROLE_READER_TOKEN) {
+				await assertActiveHuman(identity.sub, cfg.MCP_ROLE_READER_TOKEN);
+			}
+
+			const groups = await resolveRoleKeys(identity, activeReader);
+			if (!groups.includes(cfg.REQUIRED_GROUP)) {
 				throw new McpAuthError(
 					403,
 					"forbidden",
@@ -22,15 +54,15 @@ export function createJesterAppPolicy(): McpAppPolicy {
 				sub: identity.sub,
 				email: null,
 				username: null,
-				groups: identity.groups,
+				groups,
 			});
 			return {
 				sub: identity.sub,
 				email: null,
 				username: null,
-				groups: identity.groups,
+				groups,
 				id,
-				isAdmin: identity.groups.includes(cfg.ADMIN_GROUP),
+				isAdmin: groups.includes(cfg.ADMIN_GROUP),
 			};
 		},
 	};
