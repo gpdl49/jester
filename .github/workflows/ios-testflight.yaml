@@ -1,5 +1,14 @@
 name: iOS TestFlight
 
+# Manual fallback only. Xcode Cloud is the normal archive, signing and
+# TestFlight path (docs/ios/xcode-cloud.md), so nothing here runs on push or
+# pull request. `verify` stays because Xcode Cloud cannot yet replace an
+# unsigned archive check that needs no Apple credentials: use it after
+# changing ios/release/ or before the first Xcode Cloud archive. `upload`
+# remains until Xcode Cloud has delivered a processed internal build; its
+# build numbers (this workflow's run number) must stay below 1000, where
+# Xcode Cloud numbering starts.
+
 on:
   workflow_dispatch:
     inputs:
@@ -29,6 +38,11 @@ jobs:
         if: inputs.mode == 'upload' && (vars.IOS_TESTFLIGHT_UPLOAD_ENABLED != 'true' || !github.ref_protected)
         run: |
           echo "::error::TestFlight uploads require protected main and the upload switch. See docs/ios/setup.md."
+          exit 1
+      - name: Check build number range
+        if: inputs.mode == 'upload' && github.run_number >= 1000
+        run: |
+          echo "::error::Build numbers from 1000 belong to Xcode Cloud. Upload through Xcode Cloud. See docs/ios/xcode-cloud.md."
           exit 1
 
   native:

@@ -1,6 +1,12 @@
 # Jester internal TestFlight
 
-The **iOS TestFlight** workflow runs by manual dispatch on `main` in
+Xcode Cloud is the normal archive, signing and TestFlight path for Jester;
+GitHub Actions runs the simulator build and unit tests on pull requests and
+`main`. [xcode-cloud.md](xcode-cloud.md) describes the split, the required
+checks and the Xcode Cloud workflow settings still to confirm in App Store
+Connect.
+
+The **iOS TestFlight** GitHub workflow remains a manual fallback on `main` in
 `gpdl49/jester`. Its default **verify** mode runs the iPhone and iPad simulator
 tests and validates an unsigned Release device archive. Verification needs no
 App Store Connect access, Apple team, or Zitadel client ID. The separate
@@ -18,8 +24,8 @@ Jester uses the `xcode-27` runner with the iOS 27.2 SDK, targets iOS and iPadOS
 The **iOS** and **iOS TestFlight** workflows pin the shared simulator tests
 and unsigned archive verification to reviewed revisions. GitHub displays
 the simulator job as **Native checks / Test iOS**. The **iOS** workflow runs
-that job and unsigned archive verification independently. Jester's main
-ruleset requires the web **check** job.
+only the simulator tests; pull requests no longer build an archive. Jester's
+main ruleset requires the web **check** job.
 
 ## Verify the release
 
@@ -143,11 +149,12 @@ environment and leave the repository upload switch unset until authorized.
    dispatching another verification or upload. For a retry, start a new
    dispatch to allocate a new build number.
 3. Keep the marketing version in [Version.xcconfig](../../ios/Version.xcconfig).
-   CI sets `CURRENT_PROJECT_VERSION` from this workflow’s increasing run
-   number and disables Xcode’s automatic version changes. Use this workflow
-   as the single source of uploaded build numbers. Before changing the
-   workflow identity or uploading through another channel, reconcile the
-   numbering with the highest build already delivered to App Store Connect.
+   This workflow sets `CURRENT_PROJECT_VERSION` from its increasing run
+   number (builds 1–7 so far) and refuses run numbers of 1000 or more.
+   Xcode Cloud numbers its builds from 1000, set as the next build number in
+   App Store Connect, so the two channels never collide. Before changing the
+   workflow identity, reconcile the numbering with the highest build already
+   delivered to App Store Connect.
 4. Confirm the uploaded build finishes processing in App Store Connect and
    reaches the intended internal group. The export is marked for internal
    testing only. Before switching to local export with a separate uploader,

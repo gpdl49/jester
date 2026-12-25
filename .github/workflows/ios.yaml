@@ -1,17 +1,20 @@
 name: iOS
 
+# Fast simulator build and unit tests on GitHub-hosted macOS for pull requests
+# and main. Archive, signing and TestFlight delivery run on Xcode Cloud; see
+# docs/ios/xcode-cloud.md. Path filters skip this workflow when the app did not
+# change. It is not a required check (the main ruleset requires only `check`).
+
 on:
   push:
     branches:
       - main
     paths:
       - "ios/**"
-      - "docs/ios/**"
       - ".github/workflows/ios.yaml"
   pull_request:
     paths:
       - "ios/**"
-      - "docs/ios/**"
       - ".github/workflows/ios.yaml"
   workflow_dispatch:
 
@@ -31,14 +34,3 @@ jobs:
       scheme: Jester
       runner-profile: hosted
 
-  archive:
-    name: Unsigned release
-    uses: gpdl49/ios-shared/.github/workflows/ios-release.yml@227b7946a2d176425eb919fc32f4e697e0208d80
-    with:
-      project: ios/Jester.xcodeproj
-      scheme: Jester
-      runner-profile: hosted
-      mode: verify-unsigned
-      release-driver: ios/release/driver.sh
-      bundle-id: xyz.vidur.jester
-      build-number: ${{ format('{0}', github.run_number) }}
