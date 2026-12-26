@@ -13,9 +13,9 @@ The app mirrors the web console's pages: Dashboard, Triage, Library, meme detail
 
 ## Build and CI
 
-The native workflow uses Xcode 27.2 with the iOS 27.2 SDK. It tests on iPhone 17 and iPad Pro 13-inch (M5) simulators running iOS 27.2 and independently builds an unsigned Release archive for iOS devices. Upload mode signs the archive with the team so the shared Keychain group survives export. [verify-archive.sh](release/verify-archive.sh) checks the archive metadata, the compiled `AppIcon`, the Boolean `false` export compliance declaration and the embedded share extension. The icon is rendered from [branding/icon.svg](../branding/icon.svg), the same source as the web favicon and PWA icons, by `python3 branding/render-icons.py`. The SDK pin chooses the compiler and SDK. The 17.0 deployment target sets device eligibility. Runtime coverage on iOS/iPadOS 17 remains a release verification step.
+The native workflow uses Xcode 27.2 with the iOS 27.2 SDK. On pull requests and `main` it tests on iPhone 17 and iPad Pro 13-inch (M5) simulators running iOS 27.2, one per job. Xcode Cloud archives, signs and delivers to TestFlight using [ci_scripts](ci_scripts); the manual **iOS TestFlight** GitHub workflow keeps an unsigned archive check and a fallback upload (see [iOS CI](../docs/ios/xcode-cloud.md)). Upload mode signs the archive with the team so the shared Keychain group survives export. [verify-archive.sh](release/verify-archive.sh) checks the archive metadata, the compiled `AppIcon`, the Boolean `false` export compliance declaration and the embedded share extension. The icon is rendered from [branding/icon.svg](../branding/icon.svg), the same source as the web favicon and PWA icons, by `python3 branding/render-icons.py`. The SDK pin chooses the compiler and SDK. The 17.0 deployment target sets device eligibility. Runtime coverage on iOS/iPadOS 17 remains a release verification step.
 
-Native version settings live in [Version.xcconfig](Version.xcconfig). See [TestFlight setup](../docs/ios/setup.md) for distribution prerequisites.
+Native version settings and the empty default `JESTER_OIDC_CLIENT_ID` live in [Version.xcconfig](Version.xcconfig); distribution builds override the client ID and build number. See [TestFlight setup](../docs/ios/setup.md) for distribution prerequisites.
 
 ## Scheduling
 
