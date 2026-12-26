@@ -38,13 +38,16 @@ use the checked-in settings unchanged.
   configuration of the Jester and JesterShare targets, which no longer override
   the client ID themselves. It also checks in `DEVELOPMENT_TEAM = 2J2LYH5QBS`
   for both (signing stays automatic).
-- `ci_post_xcodebuild.sh` runs `ios/release/test-verify-archive.py`, then
-  `ios/release/verify-archive.sh` on the team-signed archive: SDK 27.2, bundle
-  IDs, version and build, client ID, the embedded share extension, both
-  signatures' application identifiers and shared Keychain group under team
-  `2J2LYH5QBS`, the compiled
-  `AppIcon` and the export compliance declaration. A failure fails the build
-  before export.
+- `ci_post_xcodebuild.sh` runs after Xcode Cloud exports. It runs
+  `ios/release/test-verify-archive.py` and `ios/release/test-app-store-export.py`,
+  then locates the App Store export at `CI_APP_STORE_SIGNED_APP_PATH` (a single
+  `.ipa` or a directory that contains exactly one), unzips it, and runs
+  `ios/release/verify-archive.sh` on `Payload/Jester.app`. That is the
+  team-signed artifact; the archived `.xcarchive` is ad-hoc signed for local run
+  only and must not be checked as distribution. The same checks apply: SDK
+  27.2, bundle IDs, version and build, client ID, the embedded share extension,
+  both signatures' application identifiers and shared Keychain group under team
+  `2J2LYH5QBS`, the compiled `AppIcon`, and the export compliance declaration.
 
 No secrets live in the repository. Xcode Cloud signs with cloud-managed
 certificates; the only workflow variable is the public OIDC client ID.
