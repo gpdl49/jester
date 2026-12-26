@@ -1,5 +1,7 @@
 MARKETING_VERSION = 0.2.0
 CURRENT_PROJECT_VERSION = 1
+// Apple team that signs the app and its share extension; not a secret.
+DEVELOPMENT_TEAM = 2J2LYH5QBS
 // Public Zitadel client ID of the jester-ios app. Empty for development and
 // verification builds; distribution builds set it (release driver, Xcode Cloud).
 JESTER_OIDC_CLIENT_ID =

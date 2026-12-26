@@ -32,15 +32,17 @@ it. Both scripts act only on the **archive** action; build and test actions
 use the checked-in settings unchanged.
 
 - `ci_pre_xcodebuild.sh` fails unless the Xcode Cloud build number is at least
-  1000, then appends `CURRENT_PROJECT_VERSION` (the Xcode Cloud build number),
-  `DEVELOPMENT_TEAM` (`CI_TEAM_ID`) and `JESTER_OIDC_CLIENT_ID` (the workflow's
-  `IOS_OIDC_CLIENT_ID` variable) to `ios/Version.xcconfig` in the build clone.
-  That file is the base configuration of the Jester and JesterShare targets,
-  which no longer override the client ID themselves.
+  1000, then appends `CURRENT_PROJECT_VERSION` (the Xcode Cloud build number)
+  and `JESTER_OIDC_CLIENT_ID` (the workflow's `IOS_OIDC_CLIENT_ID` variable) to
+  `ios/Version.xcconfig` in the build clone. That file is the base
+  configuration of the Jester and JesterShare targets, which no longer override
+  the client ID themselves. It also checks in `DEVELOPMENT_TEAM = 2J2LYH5QBS`
+  for both (signing stays automatic).
 - `ci_post_xcodebuild.sh` runs `ios/release/test-verify-archive.py`, then
   `ios/release/verify-archive.sh` on the team-signed archive: SDK 27.2, bundle
   IDs, version and build, client ID, the embedded share extension, both
-  signatures' application identifiers and shared Keychain group, the compiled
+  signatures' application identifiers and shared Keychain group under team
+  `2J2LYH5QBS`, the compiled
   `AppIcon` and the export compliance declaration. A failure fails the build
   before export.
 
