@@ -33,7 +33,7 @@ use the checked-in settings unchanged.
 
 - `ci_pre_xcodebuild.sh` fails unless the Xcode Cloud build number is at least
   1000, then appends `CURRENT_PROJECT_VERSION` (the Xcode Cloud build number),
-  `DEVELOPMENT_TEAM` (`CI_TEAM_ID`) and `JESTER_OIDC_CLIENT_ID` (the workflow's
+  `DEVELOPMENT_TEAM` (see below) and `JESTER_OIDC_CLIENT_ID` (the workflow's
   `IOS_OIDC_CLIENT_ID` variable) to `ios/Version.xcconfig` in the build clone.
   That file is the base configuration of the Jester and JesterShare targets,
   which no longer override the client ID themselves.
@@ -43,6 +43,14 @@ use the checked-in settings unchanged.
   signatures' application identifiers and shared Keychain group, the compiled
   `AppIcon` and the export compliance declaration. A failure fails the build
   before export.
+
+Both scripts resolve the Apple team ID the same way (`ci_scripts/team_id.sh`):
+`CI_TEAM_ID` with surrounding whitespace trimmed, if it is ten characters of
+`A-Z0-9`; otherwise the team ID in `CI_BUILD_URL`
+(`https://appstoreconnect.apple.com/teams/<TeamID>/...`), if it has the same
+form; otherwise Jester's team, `2J2LYH5QBS`. The build log shows the raw
+`CI_TEAM_ID` and the result. `python3 ios/release/test-team-id.py` checks this
+locally on macOS.
 
 No secrets live in the repository. Xcode Cloud signs with cloud-managed
 certificates; the only workflow variable is the public OIDC client ID.
